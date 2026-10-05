@@ -32,7 +32,7 @@ class LiveRomDatasetSource(DatasetSource):
         self,
         scalars: dict[str, float],
         reduced_state: np.ndarray,
-        basis: RomBasis,
+        bases: RomBasis | list[RomBasis],
         scale: float = 1.0,
         provenance: str = "<rom>",
         dataset_dtypes: dict[tuple, VeraDtype] | None = None,
@@ -40,9 +40,14 @@ class LiveRomDatasetSource(DatasetSource):
     ):
         self._scalars = {k: np.float64(v) for k, v in scalars.items()}
         self._reduced_state = np.asarray(reduced_state, dtype=np.float64)
-        self._basis = basis
+
+        if isinstance(bases, RomBasis):
+            bases = [bases]
+        self._basis_map = {
+            name: (basis, basis.new_token()) for basis in bases for name in basis.names()
+        }
+        self._names = [*self._scalars, *sorted(self._basis_map)]
         self._scale = float(scale)
-        self._token = basis.new_token()
         self._provenance = provenance
         self._dataset_dtypes = dataset_dtypes or {}
         self._units = units or {}
@@ -53,12 +58,13 @@ class LiveRomDatasetSource(DatasetSource):
         return self._provenance
 
     def names(self) -> list[str]:
-        return [*self._scalars, *self._basis.names()]
+        return self._names
 
     def shape(self, name: str) -> tuple[int, ...] | None:
         if name in self._scalars:
             return (1,)
-        return self._basis.shape(name)
+        basis = self._basis_map.get(name, None)
+        return basis[0].shape(name) if basis is not None else None
 
     def sample(self, name: str, indices):
         """One element of a ROM field, or None when the caller must use load().
@@ -69,10 +75,14 @@ class LiveRomDatasetSource(DatasetSource):
         """
         if name in self._scalars:
             return None
-        flat = self._basis.flat_index(name, indices)
+        basis_tuple = self._basis_map.get(name, None)
+        if basis_tuple is None:
+            return None
+        basis = basis_tuple[0]
+        flat = basis.flat_index(name, indices)
         if flat is None:
             return None
-        return self._basis.sample(name, flat, self._reduced_state, self._scale)
+        return basis.sample(name, flat, self._reduced_state, self._scale)
 
     def load(self, name: str) -> VeraDataset | None:
         # The dtype is resolved on the same shape that shape() advertises, so a
@@ -85,7 +95,11 @@ class LiveRomDatasetSource(DatasetSource):
         if name in self._scalars:
             array = np.array([self._scalars[name]])
         else:
-            array = self._basis.expand(self._token, name, self._reduced_state, self._scale)
+            basis_tuple = self._basis_map.get(name, None)
+            if basis_tuple is None:
+                return None
+            basis, token = basis_tuple
+            array = basis.expand(token, name, self._reduced_state, self._scale)
         dtype = self._dataset_dtypes.get(dtype_key, VeraDtype.UNKNOWN)
         return VeraDataset(array, dtype, name, self._units.get(name, "unitless"))
 
@@ -153,11 +167,31 @@ def _receive_config(
             }
             for i, name in enumerate(rom["full_state_datasets"])
         }
+
         basis = RomBasis(
             basis_matrix=rom["U_map"],
             full_state_shape=tuple(rom["full_state_shape"]),
             derived_datasets=derived_datasets,
         )
+        bases = [basis]
+        if (
+            "computational_U_map" in rom
+            and "computational_full_state_datasets" in rom
+            and "computational_full_state_shape" in rom
+        ):
+            comp_derived_datasets = {
+                name: {
+                    "full_state_idx": i,
+                    "full_state_axis": rom["dataset_axis"],
+                }
+                for i, name in enumerate(rom["computational_full_state_datasets"])
+            }
+            comp_basis = RomBasis(
+                basis_matrix=rom["computational_U_map"],
+                full_state_shape=tuple(rom["computational_full_state_shape"]),
+                derived_datasets=comp_derived_datasets,
+            )
+            bases.append(comp_basis)
         core = VeraOutCore(dataset_source=DictDatasetSource(config["core"]))
         vera_source = VeraDataSource(
             core=core,
@@ -166,7 +200,7 @@ def _receive_config(
             close_callback=stream.close,
         )
         scale_name = rom["scale_name"]
-        return vera_source, basis, scale_name
+        return vera_source, bases, scale_name
     return None
 
 
@@ -174,7 +208,7 @@ def _receive_states(
     socket: zmq.Socket,
     stream: RomStream,
     vera_source: VeraDataSource,
-    basis: RomBasis,
+    bases: list[RomBasis],
     scale_name: str,
 ):
     """Receive and append live ROM states."""
@@ -203,7 +237,7 @@ def _receive_states(
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
             reduced_state=message["reduced_state"],
-            basis=basis,
+            bases=bases,
             scale=scalars[scale_name],
             provenance=f"rom stream {stream.stream_id}",
             dataset_dtypes=core.shape_to_dtype,
@@ -255,17 +289,18 @@ def _data_receiver(stream: RomStream):
         )
         if config_result is None:
             return
-        vera_source, basis, scale_name = config_result
+        vera_source, bases, scale_name = config_result
         stream.source = vera_source
         _receive_states(
             socket,
             stream,
             vera_source,
-            basis,
+            bases,
             scale_name,
         )
 
     except Exception as exc:
+        raise exc
         stream.error = exc
         if stream.queue is not None:
             stream.queue.update({f"{stream.stream_id}_error": str(exc)})

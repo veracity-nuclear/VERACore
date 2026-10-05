@@ -325,7 +325,7 @@ def _update_volume(server, registry: VeraDataRegistry, view_id):
     core = vera_out_file.core
 
     assembly_shape = array.shape[:2]
-    reduced_core_map = core.reduced_core_map
+    reduced_core_map = core.get_map(array)
     expanded_core_shape = (
         reduced_core_map.shape[0] * assembly_shape[0],
         reduced_core_map.shape[1] * assembly_shape[1],

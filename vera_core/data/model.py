@@ -398,16 +398,11 @@ class VeraOutCore(DatasetStore):
                 "Could not find computational axial_mesh, unable to determine computational core shape"
             )
             return
-        self.comp_core_map = self.get("computational_core_map")
-        self.comp_nass = int(
-            np.count_nonzero(np.unique(self.comp_core_map[~np.isnan(self.comp_core_map)]))
-        )
+        self.comp_core_map = np.nan_to_num(self.get("computational_core_map"), nan=0)
+        self.comp_nass = int(np.count_nonzero(np.unique(self.comp_core_map)))
         self.comp_axial_mesh = comp_axial_mesh
         self.comp_nax = len(self.comp_axial_mesh) - 1
-        self.comp_core_map[np.isnan(self.comp_core_map)] = 0
-        self._is_comp_rolled = np.count_nonzero(self.comp_core_map) == np.count_nonzero(
-            np.unique(self.comp_core_map)
-        )
+        self._is_comp_rolled = np.count_nonzero(self.comp_core_map) == self.comp_nass
 
     def _determine_detectors(self, n_points=500):
         self.detector_map = None

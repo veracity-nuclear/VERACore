@@ -105,3 +105,9 @@ This version fixes a bug where assembly dataset with the shape (nax, nass) did n
 appear in the dataset picker.
 
 [2.0.10]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.0.10
+
+## [2.0.11] - 2026-10-12
+
+This version fixes a bug that caused the refresh file button to error out.
+
+[2.0.11]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.0.11

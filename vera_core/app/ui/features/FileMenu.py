@@ -70,12 +70,11 @@ def register_file_menu_state_ctrl(
             for view_id in view_ids:
                 if state[f"selected_src_id_{view_id}"] == file_id:
                     state.dirty(f"selected_src_id_{view_id}")
-                for src_id, _ in get_multi_selected_src(state, view_id):
+                for src_id, _, _ in get_multi_selected_src(state, view_id):
                     if src_id == file_id:
                         state.dirty(f"multi_selected_{view_id}")
                         break
-        except Exception as e:
-            print(e)
+        except Exception:
             state.file_error = f"Could not refresh file: {file_id}"
 
     @ctrl.set("pick_file")

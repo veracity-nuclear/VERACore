@@ -1,16 +1,21 @@
-# StreamMenu.py
-"""FIXME major design decisions around the stream are tbd, this is stale."""
-
 from trame.app.asynchronous import StateQueue
 from trame.widgets import html, vuetify
 from trame_server.core import Controller, State
 
-from vera_core.data.readers.rom_reciever import RomStream
+from vera_core.data.readers.rom_reciever import RomStream, StreamWindow
 from vera_core.data.registry import VeraDataRegistry
 
 from .DatasetPicker import refresh_src_tree
 
+STREAM_WINDOW = StreamWindow(max_states=100, max_age_s=10)
+
 stream_menu_state_initialized = False
+streams: dict[str, RomStream] = {}
+
+
+def stream_src_ids(registry: VeraDataRegistry) -> list[str]:
+    """Registry source ids backed by a live stream, in registry order."""
+    return [src_id for src_id in registry.src_ids() if src_id in streams]
 
 
 def register_stream_menu_state_ctrl(
@@ -31,9 +36,6 @@ def register_stream_menu_state_ctrl(
     state.stream_error = ""
     state.stream_connecting = False
     state.ports_opened = {}
-
-    # Keep the actual stream objects out of Trame state.
-    streams: dict[str, RomStream] = {}
 
     def _make_stream_watcher(
         stream_source_name: str,
@@ -65,9 +67,12 @@ def register_stream_menu_state_ctrl(
         def _on_state_received(**kwargs):
             if stream_source_name not in registry.src_ids():
                 return
-            state_count = state[state_count_key]
+            src = stream.source
+            dropped = src.drop_front(stream.window.excess(src))
             with state:
-                state.selected_time = state_count
+                state.selected_time = len(src.states) - 1
+                if dropped:
+                    state.dirty("selected_time")
                 if registry.max_state > state.max_time:
                     state.max_time = registry.max_state
 
@@ -101,6 +106,7 @@ def register_stream_menu_state_ctrl(
             port=port,
             stream_id=stream_source_name,
             queue=state_queue,
+            window=STREAM_WINDOW,
         )
 
         # Register UI listeners before networking begins.

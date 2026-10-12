@@ -18,9 +18,11 @@ class RomBasis:
         self._full_state_shape = full_state_shape
         self._derived_dataset_shapes = {
             name: tuple(
-                int(ndim)
-                for dim_idx, ndim in enumerate(full_state_shape)
-                if dim_idx != info["full_state_axis"]
+                (
+                    int(ndim)
+                    for dim_idx, ndim in enumerate(full_state_shape)
+                    if dim_idx != info["full_state_axis"]
+                )
             )
             for name, info in derived_datasets.items()
         }

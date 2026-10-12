@@ -1,5 +1,6 @@
 import math
 import os
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from contextlib import redirect_stdout
@@ -851,6 +852,8 @@ class VeraDataSource:
                 self.vera_calculator = None
         self._core = core
         self._states = states
+        self._lock = threading.Lock()
+        self._first_state_number = 0
         self._time_axes_dirty = True
         self.active_state_index = max(0, min(active_state_idx, len(self._states) - 1))
         self._determine_time_axes()
@@ -860,25 +863,20 @@ class VeraDataSource:
 
     def _sample_time_axis_value(self, state, name):
         sampler = getattr(state.source, "sample", None)
-
-        if sampler is not None:
-            value = sampler(name, ())
-        else:
+        value = sampler(name, ()) if sampler is not None else None
+        if value is None:
             dataset = state.get(name)
             value = dataset.item() if dataset is not None else None
-
-        if value is None:
-            return None
-
-        return np.asarray(value).item()
+        return None if value is None else np.asarray(value).item()
 
     def _determine_time_axes(self):
         """
         Determine time-axis names from the first state.
         NOTE this relies on the assumption that all states contains same time dataset
         """
+        start = self._first_state_number
         self._time_axes = {
-            "state_count": list(range(len(self._states))),
+            "state_count": list(range(start, start + len(self._states))),
         }
 
         if not self._states:
@@ -896,6 +894,15 @@ class VeraDataSource:
 
     def time_axes(self):
         return self._time_axes
+
+    @property
+    def lock(self) -> threading.Lock:
+        return self._lock
+
+    @property
+    def first_state_number(self) -> int:
+        """number of states drop_front has discarded."""
+        return self._first_state_number
 
     @property
     def provenance(self) -> str:
@@ -964,31 +971,57 @@ class VeraDataSource:
             self.active_state.cache_all()
 
     def add_state(self, state):
-        """
-        Add one state.
-        Assumes it has the same time axes as the existing states.
-        """
-        self._states.append(state)
-        self._time_axes["state_count"].append(len(self._states) - 1)
-        if len(self._states) == 1:
-            self._determine_time_axes()
-            self.active_state_index = 0
-            return
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values.append(self._sample_time_axis_value(state, name))
+        """Add one state. Assumes it has the same time axes as the existing states."""
+        with self._lock:
+            self._states.append(state)
+            if len(self._states) == 1:
+                self._determine_time_axes()
+                self.active_state_index = 0
+                return
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    values.append(self._first_state_number + len(self._states) - 1)
+                else:
+                    values.append(self._sample_time_axis_value(state, name))
 
     def replace_state(self, idx, state):
         """
         Replace one state.
-        Assumes the replacement has the same time axes.
+        Assumes the replacement has the same time axes, except when it is the
+        only state:
         """
-        self._states[idx] = state
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values[idx] = self._sample_time_axis_value(state, name)
+        with self._lock:
+            self._states[idx] = state
+            if len(self._states) == 1:
+                self._determine_time_axes()
+                return
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    continue
+                values[idx] = self._sample_time_axis_value(state, name)
+
+    def drop_front(self, count: int) -> int:
+        """
+        Discard the oldest `count` states.
+
+        Every remaining state's index falls by the number dropped, and
+        first_state_number rises by it.
+
+        Returns the number of states dropped.
+        """
+        with self._lock:
+            count = max(0, min(count, len(self._states) - 1))
+            if count == 0:
+                return 0
+            del self._states[:count]
+            for values in self._time_axes.values():
+                del values[:count]
+            self._first_state_number += count
+            old_active = self._active_state_index
+            self._active_state_index = max(old_active - count, 0)
+            if self._state_caching and old_active < count:
+                self.active_state.cache_all()
+            return count
 
     def remove_state(self, idx):
         """
@@ -996,23 +1029,23 @@ class VeraDataSource:
         Removing a state cannot change which time axes exist unless this was
         the final state. (Again assuming all states had uniform time dataset headers)
         """
-        removed = self._states.pop(idx)
-        if self.active_state_index >= len(self._states):
-            self.active_state_index = max(0, len(self._states) - 1)
-        if not self._states:
-            self._time_axes = {
-                "state_count": [],
-            }
+        with self._lock:
+            removed = self._states.pop(idx)
+            if self.active_state_index >= len(self._states):
+                self.active_state_index = max(0, len(self._states) - 1)
+            if not self._states:
+                self._time_axes = {
+                    "state_count": [],
+                }
+                return removed
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    continue
+                values.pop(idx)
+
+            self._time_axes["state_count"].pop()
+
             return removed
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values.pop(idx)
-
-        # state_count is always [0, 1, ..., N - 1].
-        self._time_axes["state_count"].pop()
-
-        return removed
 
     def add_new_diff_dataset(
         self,

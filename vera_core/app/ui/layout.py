@@ -156,7 +156,11 @@ def build_grid_card(ctrl: Controller):
 
                 vuetify.VSpacer()
 
-                with vuetify.Template(v_if=("!get(`grid_view_${item.i}`).multi_picker",)):
+                with vuetify.Template(
+                    v_if=(
+                        "get(`grid_view_${item.i}`).picker !== false && !get(`grid_view_${item.i}`).multi_picker",
+                    )
+                ):
                     DatasetPicker.build_dataset_picker(
                         ctrl,
                         "selected_label_${item.i}",
@@ -165,7 +169,11 @@ def build_grid_card(ctrl: Controller):
                         "get(`grid_view_${item.i}`).allowed_categories",
                         group_arg="selected_group_${item.i}",
                     )
-                with vuetify.Template(v_if=("get(`grid_view_${item.i}`).multi_picker",)):
+                with vuetify.Template(
+                    v_if=(
+                        "get(`grid_view_${item.i}`).picker !== false && get(`grid_view_${item.i}`).multi_picker",
+                    )
+                ):
                     DatasetPicker.build_dataset_multi_picker(
                         ctrl,
                         "multi_label_${item.i}",

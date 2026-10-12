@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from datetime import datetime
 
 import numpy as np
 import plotly.graph_objects as go
@@ -29,11 +30,9 @@ def option_for(view_id):
 
 
 def to_x(values, axis):
-    """Epoch microseconds to ISO strings for date axes"""
     if axis not in DATE_AXES:
         return values
-    stamps = np.asarray(values, dtype="int64").astype("datetime64[us]")
-    return np.datetime_as_string(stamps, unit="us").tolist()
+    return [None if v is None else datetime.fromtimestamp(v / 1e6).isoformat() for v in values]
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
@@ -77,15 +76,16 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 return value
         return st.get(array_name)[indices]
 
-    def series(src: VeraDataSource, src_id, array_name, indices):
-        """Values per state index, None where the state lacks the dataset"""
+    def series(src: VeraDataSource, src_id, array_name, indices, states):
         key = (src_id, array_name, indices)
-        values = series_cache.pop(key, None)
-        if values is None or len(values) > len(src.states):
+        first, values = series_cache.pop(key, (src.first_state_number, []))
+        dropped = src.first_state_number - first
+        values = values[dropped:] if dropped >= 0 else []
+        if len(values) > len(states):
             values = []
-        for st in src.states[len(values) :]:
+        for st in states[len(values) :]:
             values.append(_value_at(st, array_name, indices) if array_name in st else None)
-        series_cache[key] = values
+        series_cache[key] = (src.first_state_number, values)
         while len(series_cache) > MAX_SERIES:
             series_cache.popitem(last=False)
         return values
@@ -100,7 +100,9 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             indices = get_safe_idxs(view_id, state, registry, src_id, array_name)
             if not indices:
                 continue
-            raw_x = src.time_axes()[axis]
+            with src.lock:
+                raw_x = list(src.time_axes()[axis])
+                states = list(src.states)
             time_axis = to_x(raw_x, axis)
             state_idx = np.arange(len(raw_x))
             ny, nx, nax, nass, _, _, time, selected_surface = indices
@@ -121,7 +123,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             for idx_n, indices in enumerate(indices_list):
                 group_label = "" if len(indices_list) <= 1 else f" GROUP {idx_n + 1}"
                 prefix = f"G{idx_n + 1}: " if len(indices_list) > 1 else ""
-                values = series(src, src_id, array_name, indices)
+                values = series(src, src_id, array_name, indices, states)
                 figure.add_trace(
                     go.Scatter(
                         x=time_axis,
@@ -135,7 +137,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
         x_val = registry.time_axis_value(axis, int(state["selected_time"]))
         if is_date:
-            x_val = str(np.datetime64(int(x_val), "us"))
+            x_val = to_x([x_val], axis)[0]
         figure.add_vline(x=x_val, line=dict(color="red", dash="dash"))
 
         figure.update_layout(
@@ -144,6 +146,8 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             hovermode="x unified",
             xaxis=dict(
                 type="date" if is_date else "linear",
+                tickformat="%H:%M:%S" if is_date else None,
+                hoverformat="%H:%M:%S.%L" if is_date else None,
                 showspikes=True,
                 spikemode="across",
                 spikesnap="hovered data",

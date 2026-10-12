@@ -81,6 +81,12 @@ VIEW_MODULES = [
     histogram_view,
     cips_view,
 ]
+try:
+    from .stream_views import activity_tracker, control_rod_view, flux_spectrum_view
+
+    VIEW_MODULES.extend([activity_tracker, control_rod_view, flux_spectrum_view])
+except ImportError:
+    pass
 
 # Default card arrangement applied when the first source is activated:
 # (view module, x, y, w, h).
@@ -378,6 +384,8 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         def _on_view_change(**kwargs):
             """Re-point the card at datasets the newly selected view accepts."""
             option = state[f"grid_view_{view_id}"]
+            if option.get("picker") is False:
+                return
             multi = option.get("multi_picker", False)
             pairs = decode_tokens(state[f"multi_selected_{view_id}"]) if multi else []
             if not pairs:
@@ -522,6 +530,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         nonlocal activation_done
         registry.remove_src(src_id)
         stream_id = src_id if state.ports_opened.pop(src_id, None) is not None else None
+        StreamMenu.streams.pop(src_id, None)
         if stream_id is not None:
             stream_full_id = generate_stream_identifier(stream_id)
             state_count_key = f"{stream_full_id}_state_count"

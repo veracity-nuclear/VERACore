@@ -71,9 +71,12 @@ def _size_is_real(size):
     return size[0] > 10 and size[1] > 10 and tuple(size) != (300, 300)
 
 
-def _schedule_fit(view_id):
-    """Fit the camera once the client has synced its real canvas size"""
-    ctx = _views.get(view_id)
+def schedule_fit(ctx):
+    """Fit the camera once the client has synced its real canvas size.
+
+    Fits to ctx["fit_bounds"] when set (xmin, xmax, ymin, ymax, zmin, zmax),
+    else to every visible prop.
+    """
     if ctx is None or ctx["fit_task_running"]:
         return
 
@@ -96,7 +99,7 @@ def _schedule_fit(view_id):
             if cam is not None:
                 _apply_camera(ctx, cam)
             else:
-                ctx["ren"].ResetCamera()
+                ctx["ren"].ResetCamera(*ctx.get("fit_bounds") or ())
                 ctx["ren"].ResetCameraClippingRange()
             ctx["fitted"] = True
             ctx["ren_win"].Render()
@@ -305,33 +308,17 @@ def _update_crop(server, view_id):
     ctx["view_update"]()
 
 
-def _update_volume(server, registry: VeraDataRegistry, view_id):
-    state = server.state
-    ctx = _views.get(view_id)
-    if ctx is None or not _is_active(state, view_id):
-        return
-    src_id = state[f"selected_src_id_{view_id}"]
-    array_name = state[f"selected_array_{view_id}"]
-    vera_out_file = registry.get(src_id)
-    if vera_out_file is None or not array_name:
-        return
-    array = vera_out_file.get_dataset(array_name, state_idx=get_time(state, view_id))
-    if array.dataset_type.title not in option_for(0)["allowed_categories"]:
-        return
-
-    thresholds_to_apply = get_thresholds(state, view_id)
-    if thresholds_to_apply:
-        array = apply_thresholds(array, thresholds_to_apply)
-    core = vera_out_file.core
-
+def pin_volume(array, core):
+    axial_mesh = core.get_axial_mesh(dataset=array)
+    if axial_mesh is None:
+        return None
     assembly_shape = array.shape[:2]
     reduced_core_map = core.get_map(array)
     expanded_core_shape = (
         reduced_core_map.shape[0] * assembly_shape[0],
         reduced_core_map.shape[1] * assembly_shape[1],
     )
-    volume_shape = (*expanded_core_shape, array.shape[2])
-    volume_array = np.zeros(volume_shape, dtype=np.float32)
+    volume_array = np.zeros((*expanded_core_shape, array.shape[2]), dtype=np.float32)
 
     for assembly_id in range(array.shape[3]):
         rows, cols = np.where(reduced_core_map == assembly_id + 1)
@@ -351,18 +338,15 @@ def _update_volume(server, registry: VeraDataRegistry, view_id):
     for axis in range(3):
         if volume_array.shape[axis] < 2:
             volume_array = np.repeat(volume_array, 2, axis=axis)
-    axial_mesh = core.get_axial_mesh(dataset=array)
-    if axial_mesh is None:
-        return
-    axial_dim = np.diff(axial_mesh)
-    pin_pitch = core.pin_pitch
-    cm_per_axial_pixel = float(axial_dim.sum() / volume_array.shape[2])
-    spacing = (pin_pitch, pin_pitch, cm_per_axial_pixel)
+    cm_per_axial_pixel = float(np.diff(axial_mesh).sum() / volume_array.shape[2])
+    row_pitch = core.pin_pitch / core.aspect_ratio
+    return volume_array, (row_pitch, core.pin_pitch, cm_per_axial_pixel)
 
+
+def load_volume(volume_data: vtkImageData, volume_array, spacing):
+    """Replace the image's scalars with volume_array at the given spacing."""
     scalars = volume_array.transpose(2, 1, 0).ravel()  # single contiguous copy
     vtk_array = np_s.numpy_to_vtk(scalars, deep=True)
-
-    volume_data = ctx["volume_data"]
     volume_data.SetDimensions(*volume_array.shape)
     volume_data.SetSpacing(*spacing)
     pd = volume_data.GetPointData()
@@ -370,10 +354,34 @@ def _update_volume(server, registry: VeraDataRegistry, view_id):
         pd.RemoveArray(0)
     pd.SetScalars(vtk_array)
     volume_data.Modified()
+
+
+def _update_volume(server, registry: VeraDataRegistry, view_id):
+    state = server.state
+    ctx = _views.get(view_id)
+    if ctx is None or not _is_active(state, view_id):
+        return
+    src_id = state[f"selected_src_id_{view_id}"]
+    array_name = state[f"selected_array_{view_id}"]
+    vera_out_file = registry.get(src_id)
+    if vera_out_file is None or not array_name:
+        return
+    array = vera_out_file.get_dataset(array_name, state_idx=get_time(state, view_id))
+    if array.dataset_type.title not in option_for(0)["allowed_categories"]:
+        return
+
+    thresholds_to_apply = get_thresholds(state, view_id)
+    if thresholds_to_apply:
+        array = apply_thresholds(array, thresholds_to_apply)
+
+    built = pin_volume(array, vera_out_file.core)
+    if built is None:
+        return
+    load_volume(ctx["volume_data"], *built)
     ctx["has_data"] = True
 
     if ctx["pending_camera"] is not None or not ctx["fitted"]:
-        _schedule_fit(view_id)
+        schedule_fit(ctx)
 
     _apply_crop(ctx, state, view_id)
     ctx["view_update"]()
@@ -397,7 +405,7 @@ DARK_BG = (30 / 255, 30 / 255, 30 / 255)
 LIGHT_BG = (1.0, 1.0, 1.0)
 
 
-def _bg_for_theme(is_dark):
+def bg_for_theme(is_dark):
     return DARK_BG if is_dark else LIGHT_BG
 
 
@@ -406,7 +414,7 @@ def _update_background(server, view_id):
     ctx = _views.get(view_id)
     if ctx is None:
         return
-    ctx["ren"].SetBackground(*_bg_for_theme(state["dark_mode"]))
+    ctx["ren"].SetBackground(*bg_for_theme(state["dark_mode"]))
     if _is_active(state, view_id):
         ctx["ren_win"].Render()
         ctx["view_update"]()
@@ -462,7 +470,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         else:
             ctx["pending_camera"] = cam
             if ctx["has_data"]:
-                _schedule_fit(view_id)
+                schedule_fit(ctx)
 
     @state.change("dark_mode")
     def _on_theme_changed(**kwargs):

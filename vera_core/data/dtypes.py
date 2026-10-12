@@ -14,7 +14,7 @@ class CoreOverride(TypedDict, total=False):
 type FileOverrides = dict[str, CoreOverride]
 
 MIN_NUM_GROUPS = 2
-MAX_NUM_GROUPS = 51
+MAX_NUM_GROUPS = 52
 NUM_DF = 6
 NUM_NODES = 4
 LATERAL_SURFACES = slice(0, 4)
@@ -149,6 +149,8 @@ class VeraDtype(Enum):
     NODAL_ENERGY = 23
     NODAL_SURFACE = 24
     ASSY_SURFACE = 26
+    PIN_ENERGY = 27
+    COMP_PIN_ENERGY = 28
 
     def __str__(self):
         return self.name
@@ -299,6 +301,17 @@ class VeraDtype(Enum):
 # per-dtype facts
 _INFO = {
     VeraDtype.PIN: _Info(pin_idxs=(0, 1), axial_idx=2, assembly_id_idx=3, fuel_pin=True),
+    VeraDtype.PIN_ENERGY: _Info(
+        group_idx=0, pin_idxs=(1, 2), axial_idx=3, assembly_id_idx=4, fuel_pin=True
+    ),
+    VeraDtype.COMP_PIN_ENERGY: _Info(
+        group_idx=0,
+        pin_idxs=(1, 2),
+        axial_idx=3,
+        assembly_id_idx=4,
+        fuel_pin=True,
+        computational=True,
+    ),
     VeraDtype.ASSEMBLY: _Info(fixed_idxs={0: 0}, axial_idx=1, assembly_id_idx=2, assembly=True),
     VeraDtype.AXIAL: _Info(axial_idx=0),
     VeraDtype.NODAL: _Info(node_dim_idx=0, axial_idx=1, assembly_id_idx=2, nodal=True),
@@ -854,6 +867,10 @@ def build_core_dtypes(
             (npiny, npinx, nass): VeraDtype.RADIAL,
             (npiny + 1, npinx + 1, nass): VeraDtype.CHANNEL_RADIAL,
         }
+        for n_groups in range(MIN_NUM_GROUPS, MAX_NUM_GROUPS + 1):
+            shape_to_dtype |= {
+                (n_groups, npiny, npinx, nax, nass): VeraDtype.PIN_ENERGY,
+            }
     if comp_nax and comp_nass and (comp_nax != nax or comp_nass != nass):
         shape_to_dtype |= {
             (npiny, npinx, comp_nax, comp_nass): VeraDtype.COMP_PIN,
@@ -866,5 +883,6 @@ def build_core_dtypes(
                 (NUM_DF, n_groups, 1, comp_nax, comp_nass): VeraDtype.COMP_ASSY_SURFACE,
                 (n_groups, NUM_NODES, comp_nax, comp_nass): VeraDtype.COMP_NODAL_ENERGY,
                 (NUM_DF, n_groups, NUM_NODES, comp_nax, comp_nass): VeraDtype.COMP_NODAL_SURFACE,
+                (n_groups, npiny, npinx, comp_nax, comp_nass): VeraDtype.COMP_PIN_ENERGY,
             }
     return shape_to_dtype

@@ -1,4 +1,6 @@
 import threading
+import time
+from dataclasses import dataclass
 
 import msgpack
 import msgpack_numpy
@@ -15,6 +17,25 @@ DUMMY_STATE = VeraOutState(source=DictDatasetSource(arrays={}), idx=0, core=None
 
 def generate_stream_identifier(stream_id: str | int | float) -> str:
     return f"vera_data_stream_{stream_id}"
+
+
+@dataclass(frozen=True)
+class StreamWindow:
+    max_states: int | None = None
+    max_age_s: float | None = None
+
+    def excess(self, src: VeraDataSource) -> int:
+        """Number of oldest states in `src` that fall outside the window."""
+        n = len(src.states)
+        drop = n - self.max_states if self.max_states else 0
+        times = src.time_axes().get("time_us")
+        if self.max_age_s and times and times[-1] is not None:
+            cutoff = times[-1] - self.max_age_s * 1e6
+            old = 0
+            while old < n - 1 and times[old] is not None and times[old] < cutoff:
+                old += 1
+            drop = max(drop, old)
+        return max(drop, 0)
 
 
 class LiveRomDatasetSource(DatasetSource):
@@ -111,11 +132,15 @@ class RomStream:
         self,
         port: int,
         stream_id: str,
+        host: str = "127.0.0.1",
         queue=None,
+        window: StreamWindow | None = None,
     ):
         self.port = port
         self.stream_id = generate_stream_identifier(stream_id)
         self.queue = queue
+        self.host = host
+        self.window = window or StreamWindow()
 
         self.source: VeraDataSource | None = None
         self.error: Exception | None = None
@@ -133,6 +158,28 @@ class RomStream:
 
     def close(self) -> None:
         self._stop_signal.set()
+
+    def send_request(self, topic_action: bytes, request: dict, timeout_ms: int = 3000) -> dict:
+        """Send a request to the ROM server and wait for its response."""
+        sock = zmq.Context.instance().socket(zmq.DEALER)
+        sock.setsockopt(zmq.LINGER, 0)
+        sock.connect(f"tcp://{self.host}:{self.port}")
+        try:
+            sock.send_multipart(
+                [
+                    b"REQUEST",
+                    topic_action,
+                    msgpack.packb(request, default=msgpack_numpy.encode, use_bin_type=True),
+                ]
+            )
+            if not sock.poll(timeout=timeout_ms):
+                return {"status": "error", "message": "request timed out"}
+            message_type, payload = sock.recv_multipart()
+            if message_type != b"RESPONSE":
+                return {"status": "error", "message": f"unexpected reply {message_type!r}"}
+            return msgpack.unpackb(payload, object_hook=msgpack_numpy.decode, raw=False)
+        finally:
+            sock.close()
 
     @property
     def is_alive(self) -> bool:
@@ -160,18 +207,11 @@ def _receive_config(
         )
 
         rom = config["rom"]
-        derived_datasets = {
-            name: {
-                "full_state_idx": i,
-                "full_state_axis": rom["dataset_axis"],
-            }
-            for i, name in enumerate(rom["full_state_datasets"])
-        }
 
         basis = RomBasis(
             basis_matrix=rom["U_map"],
             full_state_shape=tuple(rom["full_state_shape"]),
-            derived_datasets=derived_datasets,
+            derived_datasets=rom["full_state_datasets"],
         )
         bases = [basis]
         if (
@@ -179,17 +219,10 @@ def _receive_config(
             and "computational_full_state_datasets" in rom
             and "computational_full_state_shape" in rom
         ):
-            comp_derived_datasets = {
-                name: {
-                    "full_state_idx": i,
-                    "full_state_axis": rom["dataset_axis"],
-                }
-                for i, name in enumerate(rom["computational_full_state_datasets"])
-            }
             comp_basis = RomBasis(
                 basis_matrix=rom["computational_U_map"],
                 full_state_shape=tuple(rom["computational_full_state_shape"]),
-                derived_datasets=comp_derived_datasets,
+                derived_datasets=rom["computational_full_state_datasets"],
             )
             bases.append(comp_basis)
         core = VeraOutCore(dataset_source=DictDatasetSource(config["core"]))
@@ -233,7 +266,8 @@ def _receive_states(
         core = vera_source.core
 
         scalars = {key: value for key, value in message.items() if np.shape(value) == ()}
-
+        if "time_us" not in scalars:
+            scalars["time_us"] = time.time_ns() // 1000
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
             reduced_state=message["reduced_state"],
@@ -261,16 +295,11 @@ def _receive_states(
             has_received_state = True
             stream.queue.update({stream.stream_id: True})
 
-        if stream.queue is not None and idx % 10 == 0:
-            stream.queue.update(
-                {
-                    f"{stream.stream_id}_state_count": max(
-                        len(vera_source.states) - 1,
-                        0,
-                    )
-                }
-            )
         idx += 1
+        if stream.queue is not None and (idx - 1) % 3 == 0:
+            # Total received, not len(states): once the window is full the
+            # length stops changing, and an unchanged value fires no watcher.
+            stream.queue.update({f"{stream.stream_id}_state_count": idx})
         socket.send(b"READY")
 
 
@@ -300,7 +329,6 @@ def _data_receiver(stream: RomStream):
         )
 
     except Exception as exc:
-        raise exc
         stream.error = exc
         if stream.queue is not None:
             stream.queue.update({f"{stream.stream_id}_error": str(exc)})

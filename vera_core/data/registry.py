@@ -138,20 +138,18 @@ class VeraDataRegistry:
             shared_axes &= set(src.time_axes())
         return sorted(shared_axes)
 
-    def time_axis_value(self, axis: str, state_index: int) -> float:
-        """Value of `axis` at `state_index`, read from the source `selected_time`
-        indexes against (the max-state source). Exact for that source; other
-        sources with different sampling won't align perfectly"""
+    def time_axis_value(self, axis: str, state_index: int) -> float | None:
+        """Value of `axis` at `state_index` in the source `selected_time` indexes
+        against (the max-state source), or None when it has no such value.
+        """
         if not self._srcs:
-            return float(state_index)
-        if axis == "state_count":
-            return float(state_index)
+            return None
         ref = max(self._srcs.values(), key=lambda s: len(s.states))
-        axes = ref.time_axes()
-        if axis in axes and 0 <= state_index < len(axes[axis]):
-            value = axes[axis][state_index]
-            return float(value) if value is not None else float(state_index)
-        return float(state_index)
+        values = ref.time_axes().get(axis)
+        if not values:
+            return None
+        value = values[max(0, min(state_index, len(values) - 1))]
+        return None if value is None else float(value)
 
     def remove_src(self, src_id: str) -> None:
         """Remove a source, close its file handles, and reassigns the default. Raises ValueError if src_id isn't registered."""

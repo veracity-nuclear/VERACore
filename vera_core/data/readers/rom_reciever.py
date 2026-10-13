@@ -1,5 +1,6 @@
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 
 import msgpack
@@ -141,6 +142,7 @@ class RomStream:
         self.queue = queue
         self.host = host
         self.window = window or StreamWindow()
+        self.pending: deque[VeraOutState] = deque(maxlen=self.window.max_states)
 
         self.source: VeraDataSource | None = None
         self.error: Exception | None = None
@@ -180,6 +182,16 @@ class RomStream:
             return msgpack.unpackb(payload, object_hook=msgpack_numpy.decode, raw=False)
         finally:
             sock.close()
+
+    def drain(self) -> int:
+        src = self.source
+        while self.pending:
+            state = self.pending.popleft()
+            if src.active_state is DUMMY_STATE:
+                src.replace_state(0, state)
+            else:
+                src.add_state(state)
+        return src.drop_front(self.window.excess(src))
 
     @property
     def is_alive(self) -> bool:
@@ -231,6 +243,7 @@ def _receive_config(
             states=[DUMMY_STATE],
             provenance=f"stream from port {stream.port}",
             close_callback=stream.close,
+            state_caching=False,
         )
         scale_name = rom["scale_name"]
         return vera_source, bases, scale_name

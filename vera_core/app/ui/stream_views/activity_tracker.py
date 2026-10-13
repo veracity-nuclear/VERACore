@@ -158,12 +158,17 @@ def build_figure(axis, raw_x, values, selected, goal_ci, log, dark):
     )
     figure.add_vline(x=x[selected], line=dict(color="red", dash="dash"))
     if goal_ci:
-        figure.add_hline(
-            y=goal_ci / scale,
-            line=dict(color=GOAL_COLOR, dash="dot"),
-            annotation_text="Goal",
-            annotation_position="top left",
-            annotation_font_color=GOAL_COLOR,
+        goal_y = goal_ci / scale
+        figure.add_hline(y=goal_y, line=dict(color=GOAL_COLOR, dash="dot"))
+        figure.add_annotation(
+            x=0,
+            xref="paper",
+            xanchor="left",
+            y=np.log10(goal_y) if log else goal_y,
+            yanchor="bottom",
+            text="Goal",
+            showarrow=False,
+            font=dict(color=GOAL_COLOR),
         )
     is_date = axis in DATE_AXES
     figure.update_layout(
@@ -311,11 +316,10 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         ):
             return
         src = registry.get(src_id)
-        with src.lock:  # the receiver thread may be appending
-            axis, raw_x = _x_axis(src)
-            raw_x = list(raw_x)
-            states = list(src.states)
-            first = src.first_state_number
+        axis, raw_x = _x_axis(src)
+        raw_x = list(raw_x)
+        states = list(src.states)
+        first = src.first_state_number
         field = _first_present(states[-1], ACTIVITY_FIELDS)
         time = get_time(state, view_id)
         time = src.active_state_index if time is None else int(time)

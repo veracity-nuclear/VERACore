@@ -100,9 +100,8 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             indices = get_safe_idxs(view_id, state, registry, src_id, array_name)
             if not indices:
                 continue
-            with src.lock:
-                raw_x = list(src.time_axes()[axis])
-                states = list(src.states)
+            raw_x = list(src.time_axes()[axis])
+            states = list(src.states)
             time_axis = to_x(raw_x, axis)
             state_idx = np.arange(len(raw_x))
             ny, nx, nax, nass, _, _, time, selected_surface = indices

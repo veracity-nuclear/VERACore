@@ -170,8 +170,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             classes="text-caption text-center font-weight-medium",
             style="flex: 0 0 auto;",
         )
-        # visibility (not v_show) keeps the plot sized while hidden, so plotly
-        # lays out correctly when it reappears.
         with html.Div(
             style="flex: 1; min-height: 0; width: 100%; position: relative;",
             v_bind_style=(f"{msg_key} ? {{ visibility: 'hidden' }} : {{}}",),

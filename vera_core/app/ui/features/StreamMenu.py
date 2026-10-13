@@ -50,6 +50,7 @@ def register_stream_menu_state_ctrl(
             stream_source = stream.source
             if stream_source is None:
                 return
+            stream.drain()
             was_empty = registry.default_src_id is None
             registry.add_src(stream_source, stream_source_name)
             refresh_src_tree(state, registry)
@@ -68,7 +69,7 @@ def register_stream_menu_state_ctrl(
             if stream_source_name not in registry.src_ids():
                 return
             src = stream.source
-            dropped = src.drop_front(stream.window.excess(src))
+            dropped = stream.drain()
             with state:
                 state.selected_time = len(src.states) - 1
                 if dropped:

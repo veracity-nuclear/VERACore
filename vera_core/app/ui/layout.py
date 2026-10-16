@@ -20,6 +20,15 @@ from .features import (
 
 MAX_TICKS = 60
 
+FOOTER_LABEL = """
+(function (received) {
+    var names = Object.keys(received);
+    if (names.length === 0) return 'State ' + selected_time + ' / ' + max_time;
+    if (names.length === 1) return received[names[0]] + ' states received';
+    return names.map(function (name) { return name + ': ' + received[name]; }).join(' · ');
+})(stream_states_received)
+"""
+
 
 def build_color_map_menu():
     with vuetify.VMenu(offset_y=True):
@@ -264,6 +273,37 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
             build_grid_card(ctrl)
 
 
+STREAMING = "Object.keys(stream_states_received).length > 0"
+RESUME_AT_END = "stream_live = selected_time >= max_time"
+
+
+def build_live_control():
+    """LIVE chip while following the stream; lag and a "Go live" button while paused."""
+    with html.Div(v_if=(STREAMING,), classes="d-flex align-center", style="gap: 8px;"):
+        with vuetify.VChip(
+            v_if=("stream_live",),
+            x_small=True,
+            label=True,
+            color="red",
+            text_color="white",
+        ):
+            vuetify.VIcon("mdi-circle", x_small=True, left=True)
+            html.Span("LIVE")
+        with vuetify.Template(v_else=True):
+            html.Span(
+                "{{ stream_lag }}",
+                classes="text-caption text--secondary",
+                style="font-variant-numeric: tabular-nums;",
+            )
+            with vuetify.VBtn(
+                x_small=True,
+                outlined=True,
+                click="stream_live = true; selected_time = max_time",
+            ):
+                vuetify.VIcon("mdi-skip-forward", x_small=True, left=True)
+                html.Span("Go live")
+
+
 def build_footer(ft):
     ft.clear()
     ft.height = 35
@@ -271,21 +311,22 @@ def build_footer(ft):
         icon=True,
         small=True,
         disabled=("selected_time == 0",),
-        click="selected_time--",
+        click="stream_live = false; selected_time--",
     ):
         vuetify.VIcon("mdi-minus")
     html.Div(
-        "State {{ selected_time }} / {{ max_time }}",
+        "{{ %s }}" % FOOTER_LABEL.strip(),
         classes="text-center",
-        style="width: 100px;",
+        style="min-width: 100px; padding: 0 8px; white-space: nowrap; font-variant-numeric: tabular-nums;",
     )
     with vuetify.VBtn(
         icon=True,
         small=True,
         disabled=("selected_time == max_time",),
-        click="selected_time++",
+        click=f"selected_time++; {RESUME_AT_END}",
     ):
         vuetify.VIcon("mdi-plus")
+    build_live_control()
     vuetify.VDivider(vertical=True, classes="mx-2")
     vuetify.VSlider(
         v_model=("selected_time",),
@@ -296,6 +337,11 @@ def build_footer(ft):
         ticks=(f"max_time <= {MAX_TICKS} ? 'always' : false",),
         tick_size="4",
         height=35,
+        # Pause on grab so incoming states don't pull the thumb mid-drag.
+        # "end" fires on every release (unlike "change"); "change" covers keys.
+        start="stream_live = false",
+        end=f"selected_time = $event; {RESUME_AT_END}",
+        change=f"selected_time = $event; {RESUME_AT_END}",
     )
 
 

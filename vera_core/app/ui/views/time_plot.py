@@ -1,3 +1,4 @@
+import json
 from collections import OrderedDict
 from datetime import datetime
 
@@ -17,6 +18,19 @@ SEP = "\x1f"
 
 MAX_SERIES = 64
 DATE_AXES = {"time_us"}
+AXIS_LABELS = {
+    "state_count": "State",
+    "time_us": "Time",
+    "exposure": "Exposure",
+    "core_exposure": "Core exposure",
+    "exposure_efpd": "EFPD",
+}
+OVERLAY_BTN_STYLE = "min-width: 34px; padding: 0 4px;"
+
+
+def _axis_label_js(expr):
+    """JS expression giving the display name of the axis named by `expr`."""
+    return f"({json.dumps(AXIS_LABELS)}[{expr}] || {expr})"
 
 
 def option_for(view_id):
@@ -140,7 +154,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         figure.add_vline(x=x_val, line=dict(color="red", dash="dash"))
 
         figure.update_layout(
-            margin=dict(t=0, b=0, l=0, r=0),
+            margin=dict(t=22, b=0, l=0, r=0),
             template="plotly_dark" if state["dark_mode"] else "plotly",
             hovermode="x unified",
             xaxis=dict(
@@ -154,6 +168,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 spikedash="dot",
             ),
             yaxis=dict(type="log" if state[log_scale_key] else "linear"),
+            showlegend=True,
             legend=dict(
                 orientation="h",
                 yanchor="top",
@@ -208,26 +223,43 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 click=(on_plot_click, "[utils.safe($event)]"),
             )
             setattr(ctrl, update_fn_name, figure.update)
-            vuetify.VBtn(
-                "{{ %s ? 'LOG' : 'LIN' }}" % log_scale_key,
-                x_small=True,
-                text=True,
-                click=f"{log_scale_key} = !{log_scale_key}",
-                color=(f"{log_scale_key} ? 'primary' : 'grey'",),
-                style="position: absolute; top: 2px; right: 2px; z-index: 1; min-width: 34px;",
-            )
-        with html.Div(
-            style=(
-                "flex: 0 0 auto; display: flex; align-items: center;"
-                "justify-content: center; gap: 6px; padding: 4px 0;"
-            )
-        ):
-            html.Span("X-Axis:", classes="text-caption text--secondary")
-            vuetify.VSelect(
-                v_model=(time_axis_key,),
-                items=(time_axes_options_key,),
-                hide_details=True,
-                dense=True,
-                prepend_outer_icon="mdi-axis-x-arrow",
-                style="max-width: 220px;",
-            )
+
+            # Plot controls, overlaid top-right in the same compact style.
+            with html.Div(
+                style="position: absolute; top: 2px; right: 2px; z-index: 1; display: flex;"
+            ):
+                with vuetify.VMenu(offset_y=True, left=True):
+                    with vuetify.Template(v_slot_activator="{ on, attrs }"):
+                        with vuetify.VBtn(
+                            x_small=True,
+                            text=True,
+                            color="grey",
+                            v_bind="attrs",
+                            v_on="on",
+                            disabled=(f"{time_axes_options_key}.length < 2",),
+                            title="X axis",
+                            style=OVERLAY_BTN_STYLE,
+                        ):
+                            html.Span("{{ %s }}" % _axis_label_js(time_axis_key))
+                            vuetify.VIcon(
+                                "mdi-menu-down",
+                                x_small=True,
+                                v_if=(f"{time_axes_options_key}.length > 1",),
+                            )
+                    with vuetify.VList(dense=True):
+                        with vuetify.VListItem(
+                            v_for=f"axis in {time_axes_options_key}",
+                            key="axis",
+                            click=f"{time_axis_key} = axis",
+                            input_value=(f"axis === {time_axis_key}",),
+                        ):
+                            vuetify.VListItemTitle("{{ %s }}" % _axis_label_js("axis"))
+                vuetify.VBtn(
+                    "{{ %s ? 'LOG' : 'LIN' }}" % log_scale_key,
+                    x_small=True,
+                    text=True,
+                    click=f"{log_scale_key} = !{log_scale_key}",
+                    color=(f"{log_scale_key} ? 'primary' : 'grey'",),
+                    title="Y scale",
+                    style=OVERLAY_BTN_STYLE,
+                )

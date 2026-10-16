@@ -531,6 +531,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         registry.remove_src(src_id)
         stream_id = src_id if state.ports_opened.pop(src_id, None) is not None else None
         StreamMenu.streams.pop(src_id, None)
+        StreamMenu.set_states_received(state, src_id, None)
         if stream_id is not None:
             stream_full_id = generate_stream_identifier(stream_id)
             state_count_key = f"{stream_full_id}_state_count"

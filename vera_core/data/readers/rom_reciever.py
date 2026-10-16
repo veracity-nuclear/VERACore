@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 from collections import deque
@@ -135,6 +136,8 @@ class RomStream:
         stream_id: str,
         host: str = "127.0.0.1",
         queue=None,
+        request_port: int | None = None,
+        config_path: str | None = None,
         window: StreamWindow | None = None,
     ):
         self.port = port
@@ -148,10 +151,16 @@ class RomStream:
         self.error: Exception | None = None
 
         self._stop_signal = threading.Event()
+        self._request_port = request_port
+
+        config = None
+        if config_path is not None:
+            with open(config_path) as file:
+                config = json.load(file)
 
         self._thread = threading.Thread(
             target=_data_receiver,
-            args=(self,),
+            args=(self, config),
             daemon=True,
         )
 
@@ -161,30 +170,74 @@ class RomStream:
     def close(self) -> None:
         self._stop_signal.set()
 
-    def send_request(self, topic_action: bytes, request: dict, timeout_ms: int = 3000) -> dict:
+    def send_request(
+        self,
+        topic_action: bytes,
+        request: dict,
+        timeout_ms: int = 3000,
+    ) -> dict:
         """Send a request to the ROM server and wait for its response."""
-        sock = zmq.Context.instance().socket(zmq.DEALER)
+        ctx = zmq.Context.instance()
+
+        if self._request_port is None:
+            sock = ctx.socket(zmq.DEALER)
+            port = self.port
+        else:
+            sock = ctx.socket(zmq.REQ)
+            port = self._request_port
+
         sock.setsockopt(zmq.LINGER, 0)
-        sock.connect(f"tcp://{self.host}:{self.port}")
+        sock.connect(f"tcp://{self.host}:{port}")
+
         try:
-            sock.send_multipart(
-                [
-                    b"REQUEST",
-                    topic_action,
-                    msgpack.packb(request, default=msgpack_numpy.encode, use_bin_type=True),
-                ]
-            )
+            if self._request_port is None:
+                sock.send_multipart(
+                    [
+                        b"REQUEST",
+                        topic_action,
+                        msgpack.packb(
+                            request,
+                            default=msgpack_numpy.encode,
+                            use_bin_type=True,
+                        ),
+                    ]
+                )
+            else:
+                sock.send_json(
+                    {
+                        **request,
+                        "action": topic_action.decode(),
+                    }
+                )
+
             if not sock.poll(timeout=timeout_ms):
                 return {"status": "error", "message": "request timed out"}
-            message_type, payload = sock.recv_multipart()
-            if message_type != b"RESPONSE":
-                return {"status": "error", "message": f"unexpected reply {message_type!r}"}
-            return msgpack.unpackb(payload, object_hook=msgpack_numpy.decode, raw=False)
+
+            if self._request_port is None:
+                message_type, payload = sock.recv_multipart()
+
+                if message_type != b"RESPONSE":
+                    return {
+                        "status": "error",
+                        "message": f"unexpected reply {message_type!r}",
+                    }
+
+                return msgpack.unpackb(
+                    payload,
+                    object_hook=msgpack_numpy.decode,
+                    raw=False,
+                )
+
+            return sock.recv_json()
+
         finally:
             sock.close()
 
     def drain(self) -> int:
+        """Move received states into the source and trim it to the window"""
         src = self.source
+        if src is None:
+            return 0
         while self.pending:
             state = self.pending.popleft()
             if src.active_state is DUMMY_STATE:
@@ -196,6 +249,59 @@ class RomStream:
     @property
     def is_alive(self) -> bool:
         return self._thread.is_alive()
+
+
+def _build_config(config, stream: RomStream):
+    rom = config["rom"]
+    basis = RomBasis(
+        basis_matrix=np.array(rom["U_map"], dtype=float),
+        full_state_shape=tuple(rom["full_state_shape"]),
+        derived_datasets=rom["full_state_datasets"],
+    )
+    bases = [basis]
+    if (
+        "computational_U_map" in rom
+        and "computational_full_state_datasets" in rom
+        and "computational_full_state_shape" in rom
+    ):
+        comp_basis = RomBasis(
+            basis_matrix=np.array(rom["computational_U_map"], dtype=float),
+            full_state_shape=tuple(rom["computational_full_state_shape"]),
+            derived_datasets=rom["computational_full_state_datasets"],
+        )
+        bases.append(comp_basis)
+    core = VeraOutCore(
+        dataset_source=DictDatasetSource(
+            {
+                key: np.array(value) if isinstance(value, list) else value
+                for key, value in config["core"].items()
+            }
+        )
+    )
+    vera_source = VeraDataSource(
+        core=core,
+        states=[DUMMY_STATE],
+        provenance=f"stream from port {stream.port}",
+        close_callback=stream.close,
+        state_caching=False,
+    )
+    scale_name = rom["scale_name"]
+    return vera_source, bases, scale_name
+
+
+def _receive_config_request(stream):
+    config = stream.send_request(
+        b"CONFIG",
+        {
+            "action": "config",
+            "name": "rom",
+        },
+    )
+
+    if config.get("status") == "error":
+        return None
+
+    return _build_config(config, stream)
 
 
 def _receive_config(
@@ -217,36 +323,7 @@ def _receive_config(
             object_hook=msgpack_numpy.decode,
             raw=False,
         )
-
-        rom = config["rom"]
-
-        basis = RomBasis(
-            basis_matrix=rom["U_map"],
-            full_state_shape=tuple(rom["full_state_shape"]),
-            derived_datasets=rom["full_state_datasets"],
-        )
-        bases = [basis]
-        if (
-            "computational_U_map" in rom
-            and "computational_full_state_datasets" in rom
-            and "computational_full_state_shape" in rom
-        ):
-            comp_basis = RomBasis(
-                basis_matrix=rom["computational_U_map"],
-                full_state_shape=tuple(rom["computational_full_state_shape"]),
-                derived_datasets=rom["computational_full_state_datasets"],
-            )
-            bases.append(comp_basis)
-        core = VeraOutCore(dataset_source=DictDatasetSource(config["core"]))
-        vera_source = VeraDataSource(
-            core=core,
-            states=[DUMMY_STATE],
-            provenance=f"stream from port {stream.port}",
-            close_callback=stream.close,
-            state_caching=False,
-        )
-        scale_name = rom["scale_name"]
-        return vera_source, bases, scale_name
+        return _build_config(config, stream)
     return None
 
 
@@ -260,27 +337,47 @@ def _receive_states(
     """Receive and append live ROM states."""
     has_received_state = False
     idx = 0
-    socket.send(b"READY")
+    router_mode = stream._request_port is None
+
+    if router_mode:
+        socket.send(b"READY")
+
     while not stream._stop_signal.is_set():
         try:
-            message_type, payload = socket.recv_multipart()
+            if router_mode:
+                message_type, payload = socket.recv_multipart()
+
+                if message_type != b"STATE":
+                    continue
+
+                message = msgpack.unpackb(
+                    payload,
+                    object_hook=msgpack_numpy.decode,
+                    raw=False,
+                )
+
+            else:
+                result = socket.recv_json()
+
+                if result.get("type") != "result":
+                    continue
+
+                message = result["data"]
+
         except zmq.Again:
             continue
 
-        if message_type != b"STATE":
-            continue
-
-        message = msgpack.unpackb(
-            payload,
-            object_hook=msgpack_numpy.decode,
-            raw=False,
-        )
-
         core = vera_source.core
 
-        scalars = {key: value for key, value in message.items() if np.shape(value) == ()}
+        scalars = {
+            key: value.item() if isinstance(value, np.ndarray) else value
+            for key, value in message.items()
+            if isinstance(value, (int, float, bool, np.number))
+            or (isinstance(value, np.ndarray) and value.ndim == 0)
+        }
         if "time_us" not in scalars:
             scalars["time_us"] = time.time_ns() // 1000
+
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
             reduced_state=message["reduced_state"],
@@ -296,43 +393,59 @@ def _receive_states(
             core=core,
         )
 
-        if vera_source.active_state_index == 0 and vera_source.active_state is DUMMY_STATE:
-            vera_source.replace_state(
-                idx=0,
-                state=state,
-            )
-        else:
-            vera_source.add_state(state)
+        # The UI thread moves this into the source in drain().
+        stream.pending.append(state)
 
         if stream.queue is not None and not has_received_state:
             has_received_state = True
             stream.queue.update({stream.stream_id: True})
 
         idx += 1
+
         if stream.queue is not None and (idx - 1) % 3 == 0:
-            # Total received, not len(states): once the window is full the
-            # length stops changing, and an unchanged value fires no watcher.
             stream.queue.update({f"{stream.stream_id}_state_count": idx})
-        socket.send(b"READY")
+
+        if router_mode:
+            socket.send(b"READY")
 
 
-def _data_receiver(stream: RomStream):
+def _data_receiver(stream: RomStream, config=None):
     context = zmq.Context()
-    socket = context.socket(zmq.DEALER)
+    router_mode = stream._request_port is None
+
+    if router_mode:
+        socket = context.socket(zmq.DEALER)
+    else:
+        socket = context.socket(zmq.SUB)
+        socket.setsockopt(zmq.SUBSCRIBE, b"")
 
     socket.setsockopt(zmq.RCVTIMEO, 200)
-    socket.connect(f"tcp://127.0.0.1:{stream.port}")
+    socket.connect(f"tcp://{stream.host}:{stream.port}")
 
     try:
-        socket.send(b"HELLO")
-        config_result = _receive_config(
-            socket,
-            stream,
-        )
+        if router_mode:
+            socket.send(b"HELLO")
+
+        if config is not None:
+            config_result = _build_config(config, stream)
+
+        elif router_mode:
+            config_result = _receive_config(
+                socket,
+                stream,
+            )
+
+        else:
+            config_result = _receive_config_request(
+                stream,
+            )
+
         if config_result is None:
             return
+
         vera_source, bases, scale_name = config_result
         stream.source = vera_source
+
         _receive_states(
             socket,
             stream,
@@ -343,6 +456,7 @@ def _data_receiver(stream: RomStream):
 
     except Exception as exc:
         stream.error = exc
+
         if stream.queue is not None:
             stream.queue.update({f"{stream.stream_id}_error": str(exc)})
     finally:

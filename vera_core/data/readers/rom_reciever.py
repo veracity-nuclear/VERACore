@@ -60,8 +60,10 @@ class LiveRomDatasetSource(DatasetSource):
         provenance: str = "<rom>",
         dataset_dtypes: dict[tuple, VeraDtype] | None = None,
         units: dict[str, str] | None = None,
+        forecasts: dict | None = None,
     ):
         self._scalars = {k: np.float64(v) for k, v in scalars.items()}
+        self._forecasts = forecasts or {}
         self._reduced_state = np.asarray(reduced_state, dtype=np.float64)
 
         if isinstance(bases, RomBasis):
@@ -125,6 +127,13 @@ class LiveRomDatasetSource(DatasetSource):
             array = basis.expand(token, name, self._reduced_state, self._scale)
         dtype = self._dataset_dtypes.get(dtype_key, VeraDtype.UNKNOWN)
         return VeraDataset(array, dtype, name, self._units.get(name, "unitless"))
+
+    def forecasts(self, name: str):
+        if name not in self._forecasts or "time_us" not in self._scalars:
+            return None
+        forecast = self._forecasts[name]
+        t_0 = self._scalars["time_us"]
+        return t_0, forecast
 
 
 class RomStream:
@@ -375,8 +384,16 @@ def _receive_states(
             if isinstance(value, (int, float, bool, np.number))
             or (isinstance(value, np.ndarray) and value.ndim == 0)
         }
+        forecasts = {
+            key: np.asarray(value, dtype=float)
+            for key, value in message.items()
+            if "forecast" in key and np.ndim(value) == 2
+        }
         if "time_us" not in scalars:
-            scalars["time_us"] = time.time_ns() // 1000
+            if "timestamp" in scalars:
+                scalars["time_us"] = int(scalars["timestamp"] * 1e6)
+            else:
+                scalars["time_us"] = time.time_ns() // 1000
 
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
@@ -385,6 +402,7 @@ def _receive_states(
             scale=scalars[scale_name],
             provenance=f"rom stream {stream.stream_id}",
             dataset_dtypes=core.shape_to_dtype,
+            forecasts=forecasts,
         )
 
         state = VeraOutState(

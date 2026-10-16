@@ -4,6 +4,7 @@ from datetime import datetime
 
 import numpy as np
 import plotly.graph_objects as go
+from plotly.colors import qualitative
 from trame.ui.html import DivLayout
 from trame.widgets import html, plotly, vuetify
 
@@ -47,6 +48,35 @@ def to_x(values, axis):
     if axis not in DATE_AXES:
         return values
     return [None if v is None else datetime.fromtimestamp(v / 1e6).isoformat() for v in values]
+
+
+SERIES_COLORS = qualitative.Plotly
+FORECAST_ARRAYS = {"DT_power": "power_forecast"}  # series -> forecast that continues it
+
+
+def forecast_trace(forecast, t0_us, last_value, axis, name, color):
+    """Dashed continuation of a series from its newest point."""
+    pts = np.asarray(forecast, dtype=float)
+    if axis not in DATE_AXES or t0_us is None or pts.ndim != 2 or len(pts) == 0:
+        return None
+    x_us = t0_us + pts[:, 0] * 1e6
+    y = pts[:, 1]
+    if last_value is not None:  # join the solid line at "now"
+        x_us, y = np.insert(x_us, 0, t0_us), np.insert(y, 0, last_value)
+    return go.Scatter(
+        x=to_x(x_us.tolist(), axis),
+        y=y,
+        mode="lines",
+        line=dict(dash="dash", color=color),
+        name=name,
+        hovertemplate="forecast %{y:.4g}<extra></extra>",
+    )
+
+
+def newest_forecast(states: list[VeraOutState], name: str):
+    """(t0_us, forecast) from the newest state, or None if it has none."""
+    getter = getattr(states[-1].source, "forecasts", None)
+    return getter(name) if getter is not None else None
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
@@ -106,6 +136,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
     def create_line():
         figure = go.Figure()
+        series_count = 0
         axis = state[time_axis_key]
         is_date = axis in DATE_AXES
         state_label = "" if axis == "state_count" else " (state %{customdata})"
@@ -137,16 +168,37 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 group_label = "" if len(indices_list) <= 1 else f" GROUP {idx_n + 1}"
                 prefix = f"G{idx_n + 1}: " if len(indices_list) > 1 else ""
                 values = series(src, src_id, array_name, indices, states)
+                name = f"{src_id} | {title}{units_label}{group_label + identifier}"
+                color = SERIES_COLORS[series_count % len(SERIES_COLORS)]
+                series_count += 1
                 figure.add_trace(
                     go.Scatter(
                         x=time_axis,
                         y=values,
                         mode="lines",
-                        name=f"{src_id} | {title}{units_label}{group_label + identifier}",
+                        line=dict(color=color),
+                        name=name,
                         hovertemplate=f"{prefix}%{{y:.4g}}{state_label}<extra></extra>",
                         customdata=state_idx,
                     )
                 )
+                forecast = (
+                    newest_forecast(states, FORECAST_ARRAYS[array_name])
+                    if array_name in FORECAST_ARRAYS
+                    else None
+                )
+                if forecast is not None:
+                    t0_us, points = forecast
+                    trace = forecast_trace(
+                        points,
+                        t0_us,
+                        values[-1] if values else None,
+                        axis,
+                        f"{name} forecast",
+                        color,
+                    )
+                    if trace is not None:
+                        figure.add_trace(trace)
 
         x_val = registry.time_axis_value(axis, int(state["selected_time"]))
         if is_date:

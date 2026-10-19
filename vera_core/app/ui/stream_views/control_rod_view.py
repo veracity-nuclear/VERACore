@@ -1,19 +1,3 @@
-"""Control rods moving through the core.
-
-A translucent volume of the selected pin dataset with each control rod drawn
-as a solid cylinder at its live withdrawal height, and a strip naming every
-rod with its position.
-
-Offered only while some source's core defines:
-    control_rod_map    ints shaped like core_map, 0 = no rod, k = rod k
-    control_rod_names  rod names in id order (rod k is names[k - 1])
-    control_rod_stroke optional (z_bottom, z_top) in cm, the span a rod's
-                       poison section fills when fully inserted; defaults
-                       to the whole axial mesh
-and that source's states carry one scalar per rod name: its position in
-console units, 0 = fully inserted, ROD_MAX_POSITION = fully withdrawn.
-"""
-
 import weakref
 
 import numpy as np
@@ -50,13 +34,8 @@ ROD_NAMES = "control_rod_names"
 ROD_STROKE = "control_rod_stroke"
 ROD_MAX_POSITION = 960  # console units at full withdrawal
 
-# Same colors as the rod time plot; names outside this map cycle the fallbacks.
 ROD_COLORS = {"TR": "#00d9ff", "RR": "#ff00ff", "S1": "#ffff00", "S2": "#00ff88"}
 FALLBACK_COLORS = ("#ff9800", "#90caf9", "#f48fb1", "#c5e1a5")
-
-# Rod radius as a fraction of the smaller lattice cell side. On a hex core
-# laid on a half-pitch grid, as here, neighboring cells are empty, so 0.8
-# (about 1.5 cm) draws a rod close to a fuel element's size without overlap.
 ROD_RADIUS_CELLS = 0.8
 DEFAULT_PIN_OPACITY = 0.15
 NO_VALUE = "—"
@@ -82,13 +61,7 @@ def _decode(name):
 
 
 def rod_cells(rod_map, names, pins_per_cell=(1, 1)):
-    """{name: (row, col)} of each rod in pin_volume's index space.
-
-    rod_map is laid out like core_map; with (npy, npx) pins per core-map cell,
-    cell (r, c) spans volume rows r*npy .. r*npy + npy - 1, and a rod sits at
-    the middle of that span. A rod covering several cells sits at their mean.
-    Rods with no cell are left out.
-    """
+    """{name: (row, col)} of each rod in the rod_map"""
     npy, npx = pins_per_cell
     cells = {}
     for rod_id, name in enumerate(names, start=1):
@@ -100,22 +73,18 @@ def rod_cells(rod_map, names, pins_per_cell=(1, 1)):
 
 
 def rod_z(position, stroke_bottom, stroke_height):
-    """(bottom, top) of a rod's poison section, one stroke long, that fills
-    the stroke at 0 and stands fully clear above it at ROD_MAX_POSITION."""
+    """(bottom, top) of a rod's poison section"""
     fraction = min(max(position / ROD_MAX_POSITION, 0.0), 1.0)
     bottom = stroke_bottom + stroke_height * fraction
     return bottom, bottom + stroke_height
 
 
 def rod_stroke(axial_mesh, stroke=None):
-    """(bottom, height) of the rod stroke in the volume's z, which starts at
-    0 at axial_mesh[0]. stroke is (z_bottom, z_top) in mesh coordinates;
-    None spans the whole mesh."""
+    """(bottom, height)"""
     z_bottom, z_top = (axial_mesh[0], axial_mesh[-1]) if stroke is None else stroke
     return float(z_bottom - axial_mesh[0]), float(z_top - z_bottom)
 
 
-# Core -> layout. Cores are immutable once loaded, so each is read once.
 _layouts: "weakref.WeakKeyDictionary[VeraOutCore, tuple | None]" = weakref.WeakKeyDictionary()
 
 

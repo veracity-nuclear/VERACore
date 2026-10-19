@@ -39,9 +39,8 @@ def lethargy_spectrum(flux, bounds):
 
 
 def spectrum_figure(bounds, per_lethargy, units, dark):
-    """Log-log step plot filled down to one decade below the minimum."""
     bounds = np.asarray(bounds, dtype=float).ravel()
-    y = np.append(per_lethargy, per_lethargy[-1])  # closing point for the last step
+    y = np.append(per_lethargy, per_lethargy[-1])
     positive = per_lethargy[np.isfinite(per_lethargy) & (per_lethargy > 0)]
     baseline = np.full_like(y, positive.min() / 10)
     units_label = "" if units.lower() == "unitless" else f" ({units})"
@@ -103,7 +102,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     update_fn_name = f"update_spectrum_{view_id}"
 
     def build():
-        """(figure, title, message). figure is None when the spectrum can't be shown."""
+        """(figure, title, message)"""
         indices = get_safe_idxs(view_id, state, registry)
         if not indices:
             return None, "", "No selection"
@@ -118,7 +117,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         except RuntimeError:
             return None, "", f"Dataset {array_name} not found"
 
-        # Group left unselected so point_indices returns one point per group.
         selection = ui_selection(ny, nx, nax, nass, surface, None)
         try:
             points = point_indices(dataset.dataset_type, dataset.shape, selection)

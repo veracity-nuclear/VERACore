@@ -1,9 +1,3 @@
-"""Sample activation tracker for a live ROM stream.
-
-Registered on every card, but offered in a card's view menu only while at
-least one stream source exists.
-"""
-
 import asyncio
 
 import numpy as np
@@ -21,7 +15,6 @@ from ..helpers import get_time, is_non_active_view
 from ..views import empty
 from ..views.time_plot import DATE_AXES, to_x
 
-# Candidate scalar dataset names, in priority order.
 ACTIVITY_FIELDS = ("activity", "Activity", "isotope_activity", "activation")
 TIME_TO_GOAL_FIELDS = ("time_to_goal", "time_till_desired_activity", "time_till_desired_activity")
 
@@ -139,7 +132,7 @@ def _x_axis(src: VeraDataSource):
 
 
 def build_figure(axis, raw_x, values, selected, goal_ci, log, dark):
-    """Activity over time in the unit that fits the data, with an optional goal line."""
+    """Activity over time in the unit that fits the data"""
     peaks = [abs(v) for v in values if v is not None and np.isfinite(v)]
     if goal_ci:
         peaks.append(goal_ci)
@@ -199,8 +192,6 @@ def _stat(label, value_key):
 
 
 def _headline_stat(label, value_key, unit_key):
-    """The primary readout: a large number in the trace color, unit beside it.
-    Tabular digits keep the number from shifting width as it updates."""
     with html.Div():
         html.Div(label, classes="text-caption text--secondary")
         with html.Div(style="display: flex; align-items: baseline; gap: 6px;"):
@@ -208,7 +199,6 @@ def _headline_stat(label, value_key, unit_key):
                 "{{ %s }}" % value_key,
                 classes="text-h4 font-weight-medium",
                 style="line-height: 1.15; font-variant-numeric: tabular-nums;",
-                # The bright trace yellow is unreadable on white; use amber in light mode.
                 v_bind_style=(f"{{ color: dark_mode ? '{TRACE_COLOR}' : '{TRACE_COLOR_LIGHT}' }}",),
             )
             html.Span("{{ %s }}" % unit_key, classes="text-h6 text--secondary")
@@ -236,7 +226,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     log_key = f"activity_log_{view_id}"
     update_fn_name = f"update_activity_plot_{view_id}"
 
-    # Order matches build_sample's parameters.
     form_defaults = {target_key: None, mass_key: "", goal_key: "", unit_key: "μCi"}
     form_keys = tuple(form_defaults)
     for key, value in {
@@ -355,7 +344,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             if stream is None:
                 raise RuntimeError("No live stream for this source.")
             reply = await asyncio.to_thread(send_stream_request, stream, topic, request)
-        except Exception as exc:  # surface any network failure in the UI
+        except Exception as exc:
             reply = {"status": "error", "message": str(exc)}
         if not isinstance(reply, dict):
             reply = {"status": "error", "message": "No reply from the ROM."}
@@ -394,7 +383,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; width: 100%; display: flex; flex-direction: column;"
 
-        # Live readout; the stream picker only appears when there is a choice.
         with html.Div(
             style=(
                 f"{SECTION_STYLE} {ROW_STYLE} flex-wrap: wrap; column-gap: 40px;"

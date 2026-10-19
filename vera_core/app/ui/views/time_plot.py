@@ -73,9 +73,9 @@ def forecast_trace(forecast, t0_us, last_value, axis, name, color):
     )
 
 
-def newest_forecast(states: list[VeraOutState], name: str):
+def newest_forecast(state: VeraOutState, name: str):
     """(t0_us, forecast) from the newest state, or None if it has none."""
-    getter = getattr(states[-1].source, "forecasts", None)
+    getter = getattr(state.source, "forecasts", None)
     return getter(name) if getter is not None else None
 
 
@@ -183,7 +183,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                     )
                 )
                 forecast = (
-                    newest_forecast(states, FORECAST_ARRAYS[array_name])
+                    newest_forecast(src.active_state, FORECAST_ARRAYS[array_name])
                     if array_name in FORECAST_ARRAYS
                     else None
                 )

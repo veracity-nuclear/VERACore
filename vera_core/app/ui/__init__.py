@@ -82,9 +82,16 @@ VIEW_MODULES = [
     cips_view,
 ]
 try:
-    from .stream_views import activity_tracker, control_rod_view, flux_spectrum_view
+    from .stream_views import (
+        activity_tracker,
+        control_rod_view,
+        experimental_manager,
+        flux_spectrum_view,
+    )
 
-    VIEW_MODULES.extend([activity_tracker, control_rod_view, flux_spectrum_view])
+    VIEW_MODULES.extend(
+        [activity_tracker, control_rod_view, flux_spectrum_view, experimental_manager]
+    )
 except ImportError:
     pass
 

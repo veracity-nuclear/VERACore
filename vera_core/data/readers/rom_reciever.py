@@ -184,63 +184,47 @@ class RomStream:
         topic_action: bytes,
         request: dict,
         timeout_ms: int = 3000,
+        port: int | None = None,
     ) -> dict:
-        """Send a request to the ROM server and wait for its response."""
+        """Send a request and wait for its response."""
         ctx = zmq.Context.instance()
+        sock = ctx.socket(zmq.REQ)
 
-        if self._request_port is None:
-            sock = ctx.socket(zmq.DEALER)
-            port = self.port
-        else:
-            sock = ctx.socket(zmq.REQ)
+        if port is None:
             port = self._request_port
 
         sock.setsockopt(zmq.LINGER, 0)
         sock.connect(f"tcp://{self.host}:{port}")
 
         try:
-            if self._request_port is None:
-                sock.send_multipart(
-                    [
-                        b"REQUEST",
-                        topic_action,
-                        msgpack.packb(
-                            request,
-                            default=msgpack_numpy.encode,
-                            use_bin_type=True,
-                        ),
-                    ]
-                )
-            else:
-                sock.send_json(
-                    {
-                        **request,
-                        "action": topic_action.decode(),
-                    }
-                )
+            sock.send_json(
+                {
+                    **request,
+                    "action": topic_action.decode(),
+                }
+            )
 
             if not sock.poll(timeout=timeout_ms):
                 return {"status": "error", "message": "request timed out"}
-
-            if self._request_port is None:
-                message_type, payload = sock.recv_multipart()
-
-                if message_type != b"RESPONSE":
-                    return {
-                        "status": "error",
-                        "message": f"unexpected reply {message_type!r}",
-                    }
-
-                return msgpack.unpackb(
-                    payload,
-                    object_hook=msgpack_numpy.decode,
-                    raw=False,
-                )
 
             return sock.recv_json()
 
         finally:
             sock.close()
+
+    def get_core_config(self, controller_port):
+        try:
+            reply = self.send_request(
+                b"list_runners",
+                {},
+                timeout_ms=1500,
+                port=controller_port,
+            )
+
+            config = reply.get("core_config")
+            return int(config) if str(config).strip() else None
+        except (ValueError, TypeError, zmq.ZMQError):
+            return None
 
     def drain(self) -> int:
         """Move received states into the source and trim it to the window"""
@@ -260,7 +244,9 @@ class RomStream:
         return self._thread.is_alive()
 
 
-def _build_config(config, stream: RomStream):
+def _build_config(config, stream: RomStream, config_idx: int | None = None):
+    if config_idx is not None and str(config_idx) in config:
+        config = config[str(config_idx)]
     rom = config["rom"]
     basis = RomBasis(
         basis_matrix=np.array(rom["U_map"], dtype=float),
@@ -445,7 +431,8 @@ def _data_receiver(stream: RomStream, config=None):
             socket.send(b"HELLO")
 
         if config is not None:
-            config_result = _build_config(config, stream)
+            core_config = stream.get_core_config(stream._request_port)
+            config_result = _build_config(config, stream, core_config)
 
         elif router_mode:
             config_result = _receive_config(

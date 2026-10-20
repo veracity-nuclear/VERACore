@@ -68,6 +68,16 @@ const VALUE_STYLE = {
   textShadow: '0 0 2px rgba(255,255,255,0.85), 0 0 2px rgba(255,255,255,0.85)',
 };
 
+// Assembly names sit centered under their cell and may run into neighbors.
+const NAME_STYLE = {
+  position: 'absolute',
+  transform: 'translateX(-50%)',
+  whiteSpace: 'nowrap',
+  pointerEvents: 'none',
+  fontSize: '10px',
+  lineHeight: '12px',
+};
+
 export default {
   name: 'VeraCore',
   props: {
@@ -85,6 +95,8 @@ export default {
     },
     xLabels: { type: Array, default: () => ['H', 'G', 'F', 'E', 'D', 'C', 'B', 'A'] },
     yLabels: { type: Array, default: () => ['8', '9', '10', '11', '12', '13', '14', '15'] },
+    // Rows x cols of names; when non-empty they replace the x/y headers.
+    cellNames: { type: Array, default: () => [] },
     assemblySize: { type: Number, default: 0 },
     coreCols: { type: Number, default: 0 },
     busy: { type: Boolean, default: false },
@@ -113,10 +125,10 @@ export default {
     aspectRatio() {
       this.resize();
     },
-    coreWidth() {
+    frameCols() {
       this.resize();
     },
-    coreHeight() {
+    frameRows() {
       this.resize();
     },
     dark() {
@@ -136,6 +148,20 @@ export default {
     },
     coreHeight() {
       return (this.value || []).length;
+    },
+    hasNames() {
+      return (this.cellNames || []).length > 0;
+    },
+    // Header column/row when using x/y labels; none when names replace them.
+    headerSize() {
+      return this.hasNames ? 0 : CELL;
+    },
+    frameCols() {
+      return this.coreWidth + (this.hasNames ? 0 : 1);
+    },
+    // The extra row holds the x header, or the names under the last row.
+    frameRows() {
+      return this.coreHeight + 1;
     },
     colorMap() {
       return this.lookupTable.update(this.colorPreset, this.colorRange);
@@ -228,14 +254,40 @@ export default {
       }
       return out;
     },
+    nameLabels() {
+      const out = [];
+      const names = this.cellNames || [];
+      const color = this.dark ? '#fff' : '#000';
+      for (let j = 0; j < names.length; j++) {
+        const line = names[j] || [];
+        for (let i = 0; i < line.length; i++) {
+          if (!line[i]) {
+            continue;
+          }
+          const active = i === this.activeI && j === this.activeJ;
+          out.push({
+            key: `n${j}_${i}`,
+            text: line[i],
+            style: {
+              ...NAME_STYLE,
+              left: `${(i + 0.5) * CELL}px`,
+              top: `${(j + 1) * CELL}px`,
+              color,
+              fontWeight: active ? 700 : 400,
+            },
+          });
+        }
+      }
+      return out;
+    },
     frameStyle() {
       const ar = this.aspectRatio || 1;
       return {
         position: 'absolute',
         top: '50%',
         left: '50%',
-        width: `${(this.coreWidth + 1) * CELL}px`,
-        height: `${(this.coreHeight + 1) * CELL}px`,
+        width: `${this.frameCols * CELL}px`,
+        height: `${this.frameRows * CELL}px`,
         transform: `translate(-50%, -50%) scale(${ar * this.scale}, ${this.scale})`,
         transformOrigin: 'center center',
       };
@@ -243,8 +295,8 @@ export default {
     dataStyle() {
       return {
         position: 'absolute',
-        left: `${CELL}px`,
-        top: `${CELL}px`,
+        left: `${this.headerSize}px`,
+        top: `${this.headerSize}px`,
         width: `${this.coreWidth * CELL}px`,
         height: `${this.coreHeight * CELL}px`,
       };
@@ -305,10 +357,7 @@ export default {
         return;
       }
       const ar = this.aspectRatio || 1;
-      this.scale = Math.min(
-        width / ((this.coreWidth + 1) * CELL * ar),
-        height / ((this.coreHeight + 1) * CELL)
-      );
+      this.scale = Math.min(width / (this.frameCols * CELL * ar), height / (this.frameRows * CELL));
     },
     // On-screen px to frame units. The axes scale unequally, so a line that
     // should look square needs a different width on each.

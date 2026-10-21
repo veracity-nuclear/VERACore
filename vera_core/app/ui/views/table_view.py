@@ -87,10 +87,9 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             k: (float(f"{v:0.{sig_figs}g}") if isinstance(v, float) else v)
             for k, v in data_dict.items()
         }
-        is_comp = array_dtype.is_computational()
 
         axial_value = src.core.get_axial_mesh_means(dataset_type=array_dtype)[selected_layer]
-        assembly_label = src.core.reduced_core_map_label(selected_assembly, is_comp)
+        assembly_label = src.core.assembly_label(selected_assembly, array_dtype)
         pin_label = f"Pin ({selected_i + 1}, {selected_j + 1})"
         surface_label = f" {Surface(surface).str}"
         node_label = f"Node {selection[VeraDim.NODE] + 1}"

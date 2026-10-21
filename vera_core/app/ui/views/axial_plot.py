@@ -86,6 +86,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             margin=dict(t=0, b=0, l=0, r=0),
             template="plotly_dark" if state["dark_mode"] else "plotly",
             hovermode="y unified",
+            showlegend=True,
             legend=dict(
                 orientation="h",
                 yanchor="top",

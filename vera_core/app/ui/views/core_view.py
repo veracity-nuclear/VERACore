@@ -48,6 +48,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     y_label_key = f"core_view_y_labels_{view_id}"
     core_cols_key = f"core_cols_{view_id}"
     assembly_size_key = f"assembly_size_{view_id}"
+    names_key = f"core_view_names_{view_id}"
 
     show_labels_key = f"assembly_show_labels_{view_id}"
     state.setdefault(show_labels_key, False)
@@ -68,6 +69,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state.setdefault(y_label_key, [])
     state.setdefault(core_cols_key, 1)
     state.setdefault(assembly_size_key, 1)
+    state.setdefault(names_key, [])
 
     saved_sel: Selection | None = None
 
@@ -129,6 +131,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[x_label_key] = core_slice.x_labels
         state[y_label_key] = core_slice.y_labels
         state[core_cols_key] = core_slice.max_columns
+        state[names_key] = vera_source.core.assembly_names(core_slice.dtype)
         set_info(view_id, state, registry)
 
     can_label = f"{assembly_size_key} > 0 && {assembly_size_key} <= {MAX_LABEL_SIDE}"
@@ -178,6 +181,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                                     busy=("trame__busy",),
                                     show_labels=(show_labels_key, False),
                                     decimals=(decimals_key, 2),
+                                    cell_names=(names_key, []),
                                 )
                             with html.Div(
                                 style=(

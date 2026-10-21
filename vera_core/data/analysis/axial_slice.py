@@ -154,7 +154,11 @@ class AxialSlice(GroupedSlice):
         x_size = np.full(shape=(nb_cols,), fill_value=display_width)
         x_edges = np.arange(0.0, (nb_cols + 1) * vera_source.core.apitch, vera_source.core.apitch)
 
-        if is_x:
+        if core.has_assembly_names(array_dtype):
+            x_labels = [
+                core.assembly_label(int(a), array_dtype) if a >= 0 else "" for a in assembly_indices
+            ]
+        elif is_x:
             x_labels = (
                 core.comp_core_map_column_labels if is_comp else core.reduced_core_map_column_labels
             )

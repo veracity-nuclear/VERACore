@@ -102,6 +102,7 @@ class CoreView(HtmlElement):
             ("assembly_size", "assemblySize"),
             ("core_cols", "coreCols"),
             ("show_labels", "showLabels"),
+            ("cell_names", "cellNames"),
             "decimals",
             "dark",
             "scaling",

@@ -117,13 +117,10 @@ class AxialLines:
             if vdtype.has_energy_group_dim() and group_idx is not None:
                 identifier += f" Group {group_idx + 1}"
             if vdtype.has_assembly_id_dim():
-                assembly_label = src.core.reduced_core_map_label(
-                    assembly_id, vdtype.is_computational()
-                )
-                identifier += f" | {assembly_label}"
+                identifier += f" | {src.core.assembly_label(assembly_id, vdtype)}"
 
             if vdtype.is_detector():
-                identifier += "Detector"
+                identifier += " Detector"
 
             if vdtype.has_pin_level_dim():
                 identifier += f" @({i + 1},{j + 1})"

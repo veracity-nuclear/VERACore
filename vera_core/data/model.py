@@ -270,6 +270,8 @@ class VeraOutCore(DatasetStore):
         aspect_ratio = self.get("aspect_ratio")
         self.aspect_ratio = aspect_ratio[0] if aspect_ratio is not None else 1
         self.axial_mesh = self.get("axial_mesh")
+        names = self.get("assembly_name_map")
+        self.assembly_name_map = None if names is None else np.asarray(names).astype(str)
         self._determine_core_shape(self.core_map, overrides)
         self._check_missing()
         if not self.has_axial_mesh():
@@ -449,6 +451,8 @@ class VeraOutCore(DatasetStore):
                 self.comp_map_start_index = start_w
             if self.detector_map is not None:
                 self.detector_map = self.detector_map[start_w:, start_h:]
+            if self.assembly_name_map is not None:
+                self.assembly_name_map = self.assembly_name_map[start_w:, start_h:]
         else:
             raise Exception(f"Unhandled symmetry: {sym}")
 
@@ -732,6 +736,33 @@ class VeraOutCore(DatasetStore):
             else self.comp_core_map_column_labels[i]
         )
         return labels
+
+    def _names_for(self, dtype: VeraDtype) -> np.ndarray | None:
+        """assembly_name_map when it lines up with dtype's map, else None."""
+        names = self.assembly_name_map
+        if names is None or dtype.is_computational() or dtype.is_detector():
+            return None
+        if names.shape != self.reduced_core_map.shape:
+            return None
+        return names
+
+    def assembly_names(self, dtype: VeraDtype) -> list[list[str]]:
+        """Names laid out like reduced_core_map, or [] when they do not apply."""
+        names = self._names_for(dtype)
+        return [] if names is None else names.tolist()
+
+    def assembly_label(self, assembly_idx: int, dtype: VeraDtype) -> str:
+        """The assembly's name when the map provides one, else its column-row label."""
+        names = self._names_for(dtype)
+        if names is not None:
+            i, j = self.reduced_core_map_ij(assembly_idx)
+            if names[j, i]:
+                return str(names[j, i])
+        return self.reduced_core_map_label(assembly_idx, dtype.is_computational())
+
+    def has_assembly_names(self, dtype: VeraDtype) -> bool:
+        """True when assembly_name_map lines up with dtype's map."""
+        return self._names_for(dtype) is not None
 
 
 class VeraOutState(DatasetStore):

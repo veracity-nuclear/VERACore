@@ -10,6 +10,7 @@ from trame_server.core import Server
 from vera_core.version import __version__
 
 from ..data import VeraDataRegistry
+from ..data.model import CoreOverride, CorePropMissing
 from ..data.readers.h5 import open_vera_file_data_source
 from . import ui
 
@@ -52,6 +53,19 @@ def main(server: Server | None | str = None, **kwargs):
     #     data_kwargs["required"] = True
 
     server.cli.add_argument("--data", **data_kwargs, default=None)
+
+    server.cli.add_argument(
+        "--npin",
+        type=int,
+        default=None,
+        help="Override number of pins across an assembly",
+    )
+    server.cli.add_argument(
+        "--nax",
+        type=int,
+        default=None,
+        help="Override number of axial layers",
+    )
     args, _ = server.cli.parse_known_args()
     data_file = args.data_file
 
@@ -61,9 +75,32 @@ def main(server: Server | None | str = None, **kwargs):
 
     if data_file is not None:
         file_path = Path(data_file)
+
         if not file_path.is_file():
             raise FileNotFoundError(f"{data_file} must be an existing path to a file")
-        vera_out_file = open_vera_file_data_source(data_file)
+        core_overrides: CoreOverride = {}
+        if args.npin is not None:
+            core_overrides["npin"] = args.npin
+
+        if args.nax is not None:
+            core_overrides["nax"] = args.nax
+        try:
+            vera_out_file = open_vera_file_data_source(
+                data_file,
+                core_overrides=core_overrides,
+            )
+
+        except CorePropMissing as prop:
+            if "npin" in prop.missing and args.npin is None:
+                print("npin missing, auto applying npin = 1")
+                core_overrides["npin"] = 1
+                vera_out_file = open_vera_file_data_source(
+                    data_file,
+                    core_overrides=core_overrides,
+                )
+            else:
+                raise
+
         registry.add_src(src=vera_out_file, src_id=file_path.stem)
 
     f = partial(_reload, registry=registry, state_queue=state_queue)

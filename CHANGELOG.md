@@ -111,3 +111,9 @@ appear in the dataset picker.
 This version fixes a bug that caused the refresh file button to error out.
 
 [2.0.11]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.0.11
+
+## [2.0.12] - 2026-10-27
+
+This version enables core property overrides from the command line
+
+[2.0.12]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.0.12

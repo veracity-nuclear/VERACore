@@ -87,10 +87,17 @@ try:
         control_rod_view,
         experimental_manager,
         flux_spectrum_view,
+        pin_radial_temp,
     )
 
     VIEW_MODULES.extend(
-        [activity_tracker, control_rod_view, flux_spectrum_view, experimental_manager]
+        [
+            activity_tracker,
+            control_rod_view,
+            flux_spectrum_view,
+            experimental_manager,
+            pin_radial_temp,
+        ]
     )
 except ImportError:
     pass

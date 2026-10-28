@@ -28,6 +28,7 @@ class VeraDim(StrEnum):
     NODE = "node"
     GROUP = "group"
     SURFACE = "surface"
+    RADIAL_MODES = "radial_modes"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class _Info:
     surface: bool = False
     channel: bool = False
     detector: bool = False
+    radial_modes_idx: int | None = None
 
     # Physical axes that have no semantic meaning and are always fixed.
     # Maps axis -> required index.
@@ -60,6 +62,7 @@ class _Info:
             "group_idx": self.group_idx,
             "node_dim_idx": self.node_dim_idx,
             "surface_idx": self.surface_idx,
+            "radial_modes_idx": self.radial_modes_idx,
         }
 
         for axis in self.fixed_idxs:
@@ -151,6 +154,7 @@ class VeraDtype(Enum):
     ASSY_SURFACE = 26
     PIN_ENERGY = 27
     COMP_PIN_ENERGY = 28
+    PIN_RADIAL_MODES = 29
 
     def __str__(self):
         return self.name
@@ -258,6 +262,7 @@ class VeraDtype(Enum):
         pin_idxs: tuple[int, int] | None = None,
         axial_idx: int | None = None,
         assembly_id: int | None = None,
+        radial_mode_idx: int | None = None,
     ) -> tuple[int | slice, ...]:
         return make_slice(
             self,
@@ -267,6 +272,7 @@ class VeraDtype(Enum):
             pin_idxs=pin_idxs,
             axial_idx=axial_idx,
             assembly_id=assembly_id,
+            radial_mode_idx=radial_mode_idx,
         )
 
     @property
@@ -295,6 +301,9 @@ class VeraDtype(Enum):
         if info.surface_idx is not None:
             axes[VeraDim.SURFACE] = info.surface_idx
 
+        if info.radial_modes_idx is not None:
+            axes[VeraDim.RADIAL_MODES] = info.radial_modes_idx
+
         return axes
 
 
@@ -303,6 +312,14 @@ _INFO = {
     VeraDtype.PIN: _Info(pin_idxs=(0, 1), axial_idx=2, assembly_id_idx=3, fuel_pin=True),
     VeraDtype.PIN_ENERGY: _Info(
         group_idx=0, pin_idxs=(1, 2), axial_idx=3, assembly_id_idx=4, fuel_pin=True
+    ),
+    VeraDtype.PIN_RADIAL_MODES: _Info(
+        radial_modes_idx=0,
+        fixed_idxs={1: 0},
+        pin_idxs=(2, 3),
+        axial_idx=4,
+        assembly_id_idx=5,
+        fuel_pin=True,
     ),
     VeraDtype.COMP_PIN_ENERGY: _Info(
         group_idx=0,
@@ -415,6 +432,7 @@ def make_slice(
     pin_idxs: tuple[int, int] | None = None,
     axial_idx: int | None = None,
     assembly_id: int | None = None,
+    radial_mode_idx: int | None = None,
 ) -> tuple[int | slice, ...]:
     result = [slice(None)] * vdtype.ndim
 
@@ -427,6 +445,7 @@ def make_slice(
         (vdtype._info.node_dim_idx, node_idx),
         (vdtype._info.axial_idx, axial_idx),
         (vdtype._info.assembly_id_idx, assembly_id),
+        (vdtype._info.radial_modes_idx, radial_mode_idx),
     ]
 
     for dim, value in dims:
@@ -830,6 +849,7 @@ def build_core_dtypes(
     ndet: int | None = None,
     ndax: int | None = None,
     continous_det: int | None = None,
+    radial_modes: int | None = None,
 ) -> dict[tuple[int, ...], VeraDtype]:
     """Creates and returns a dict mapping dataset shapes to dataset identifier (enums)"""
     shape_to_dtype = {}
@@ -870,6 +890,10 @@ def build_core_dtypes(
         for n_groups in range(MIN_NUM_GROUPS, MAX_NUM_GROUPS + 1):
             shape_to_dtype |= {
                 (n_groups, npiny, npinx, nax, nass): VeraDtype.PIN_ENERGY,
+            }
+        if radial_modes:
+            shape_to_dtype |= {
+                (radial_modes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_MODES
             }
     if comp_nax and comp_nass and (comp_nax != nax or comp_nass != nass):
         shape_to_dtype |= {

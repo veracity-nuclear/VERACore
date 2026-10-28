@@ -130,7 +130,7 @@ class CoreSlice(GroupedSlice):
     def create_core_slice(
         cls,
         vera_source: VeraDataSource,
-        dataset_name: str,
+        dataset_name: str | VeraDataset,
         z: int,
         state_idx: int | None = None,
         thresholds: Sequence[ThresholdCondition] = [],

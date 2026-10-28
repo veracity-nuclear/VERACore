@@ -21,6 +21,62 @@ def generate_stream_identifier(stream_id: str | int | float) -> str:
     return f"vera_data_stream_{stream_id}"
 
 
+PIN_TEMP_KEY = "pin_temp_field"  # key of the pin temperature dict in a state message
+PIN_TEMP_UNITS = {"Fuel Temp Profile": "C", "Fuel Temp r05": "C", "Pin Power": "kW"}
+
+
+def pin_temperature_datasets(field: dict, pin_names, axial_mesh, atol: float = 1e-3) -> dict:
+    """
+    Reorder a pin temperature field to core_map pin order and place its planes on
+    the core axial mesh. Core planes with no temperature plane are NaN.
+
+    Returns:
+        "Fuel Temp Profile": (n_radial, 1, 1, nax, nass) from t_prof_z_c
+        "Fuel Temp r05":     (1, 1, nax, nass) from t_axial_r05_c
+    """
+    # Every core_map pin must be in the field; extra field pins (non-fuel
+    # positions) have no cell in the pin view and are ignored.
+    pin_names = [str(name) for name in pin_names]
+    labels = [str(label) for label in field["labels"]]
+    position = {label: i for i, label in enumerate(labels)}
+    if len(position) != len(labels):
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        raise ValueError(f"Duplicate pin labels in temperature field: {duplicates}")
+    missing = [name for name in pin_names if name not in position]
+    if missing:
+        raise ValueError(f"core_map pins missing from temperature field: {missing}")
+    order = np.array([position[name] for name in pin_names])
+
+    mesh = np.asarray(axial_mesh, dtype=float)
+    midpoints = (mesh[:-1] + mesh[1:]) / 2
+    plane_z = np.asarray(field["plane_z_cm"], dtype=float)
+    plane = np.abs(plane_z[:, None] - midpoints[None, :]).argmin(axis=1)
+    off_mesh = np.abs(midpoints[plane] - plane_z) > atol
+    if off_mesh.any() or len(np.unique(plane)) != len(plane):
+        raise ValueError(
+            f"Temperature planes {plane_z} do not match axial mesh midpoints {midpoints}"
+        )
+
+    nax, nass = len(midpoints), len(order)
+
+    profile_in = np.asarray(field["t_prof_z_c"], dtype=float)[
+        :, order, :
+    ]  # (n_temp_planes, nass, n_radial)
+    profile = np.full((profile_in.shape[2], 1, 1, 1, nax, nass), np.nan)
+    profile[:, 0, 0, 0, plane, :] = profile_in.transpose(2, 0, 1)
+
+    r05_in = np.asarray(field["t_axial_r05_c"], dtype=float)[order]  # (nass, n_temp_planes)
+    r05 = np.full((1, 1, nax, nass), np.nan)
+    r05[0, 0, plane, :] = r05_in.T
+
+    return {
+        "Fuel Temp Profile": profile,
+        "Fuel Temp r05": r05,
+        "Pin Power": np.asarray(field["p_kw"], dtype=float)[order],
+        "Pin Relative Power": np.asarray(field["rel"], dtype=float)[order],
+    }
+
+
 @dataclass(frozen=True)
 class StreamWindow:
     max_states: int | None = None
@@ -61,7 +117,9 @@ class LiveRomDatasetSource(DatasetSource):
         dataset_dtypes: dict[tuple, VeraDtype] | None = None,
         units: dict[str, str] | None = None,
         forecasts: dict | None = None,
+        arrays: dict[str, np.ndarray] | None = None,
     ):
+        self._arrays = arrays or {}
         self._scalars = {k: np.float64(v) for k, v in scalars.items()}
         self._forecasts = forecasts or {}
         self._reduced_state = np.asarray(reduced_state, dtype=np.float64)
@@ -71,7 +129,7 @@ class LiveRomDatasetSource(DatasetSource):
         self._basis_map = {
             name: (basis, basis.new_token()) for basis in bases for name in basis.names()
         }
-        self._names = [*self._scalars, *sorted(self._basis_map)]
+        self._names = [*self._scalars, *self._arrays, *sorted(self._basis_map)]
         self._scale = float(scale)
         self._provenance = provenance
         self._dataset_dtypes = dataset_dtypes or {}
@@ -88,6 +146,8 @@ class LiveRomDatasetSource(DatasetSource):
     def shape(self, name: str) -> tuple[int, ...] | None:
         if name in self._scalars:
             return (1,)
+        if name in self._arrays:
+            return self._arrays[name].shape
         basis = self._basis_map.get(name, None)
         return basis[0].shape(name) if basis is not None else None
 
@@ -98,7 +158,7 @@ class LiveRomDatasetSource(DatasetSource):
         states. Returns None for scalars, unknown names and partial indices,
         which the caller should treat as "not applicable" rather than "missing".
         """
-        if name in self._scalars:
+        if name in self._scalars or name in self._arrays:
             return None
         basis_tuple = self._basis_map.get(name, None)
         if basis_tuple is None:
@@ -119,6 +179,8 @@ class LiveRomDatasetSource(DatasetSource):
         self.load_count[name] = self.load_count.get(name, 0) + 1
         if name in self._scalars:
             array = np.array([self._scalars[name]])
+        elif name in self._arrays:
+            array = self._arrays[name]
         else:
             basis_tuple = self._basis_map.get(name, None)
             if basis_tuple is None:
@@ -370,6 +432,9 @@ def _receive_states(
             if isinstance(value, (int, float, bool, np.number))
             or (isinstance(value, np.ndarray) and value.ndim == 0)
         }
+        field = message.get(PIN_TEMP_KEY)
+        if field is not None:
+            scalars |= {key: float(value) for key, value in field.items() if np.ndim(value) == 0}
         forecasts = {
             key: np.asarray(value, dtype=float)
             for key, value in message.items()
@@ -381,6 +446,12 @@ def _receive_states(
             else:
                 scalars["time_us"] = time.time_ns() // 1000
 
+        arrays = {}
+        if PIN_TEMP_KEY in message:
+            arrays = pin_temperature_datasets(
+                message[PIN_TEMP_KEY], core.get("pin_names"), core.get("axial_mesh")
+            )
+
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
             reduced_state=message["reduced_state"],
@@ -389,6 +460,8 @@ def _receive_states(
             provenance=f"rom stream {stream.stream_id}",
             dataset_dtypes=core.shape_to_dtype,
             forecasts=forecasts,
+            arrays=arrays,
+            units=PIN_TEMP_UNITS,
         )
 
         state = VeraOutState(

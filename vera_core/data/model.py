@@ -267,6 +267,8 @@ class VeraOutCore(DatasetStore):
         if self.core_sym is None:
             print("[Warning] core_sym not found in source, will try to infer from core map")
         self.pin_volumes = self.get("pin_volumes")
+        radial_modes = self.get("radial_modes")
+        self.radial_modes = int(radial_modes[0]) if radial_modes is not None else None
         aspect_ratio = self.get("aspect_ratio")
         self.aspect_ratio = aspect_ratio[0] if aspect_ratio is not None else 1
         self.axial_mesh = self.get("axial_mesh")
@@ -302,6 +304,7 @@ class VeraOutCore(DatasetStore):
             ndet=self.ndet,
             ndax=self.ndax,
             continous_det=self.is_continous_detector,
+            radial_modes=self.radial_modes,
         )
         self._compute_reduced_core_maps()
         self._determine_core_labels()

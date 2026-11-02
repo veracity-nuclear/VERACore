@@ -19,7 +19,7 @@ from .vera_slices import (
 
 SPEC = DimSpec(
     requires=frozenset({VeraDim.ASSEMBLY}),
-    forbids=frozenset({VeraDim.SURFACE}),
+    forbids=frozenset({VeraDim.SURFACE, VeraDim.RADIAL_NODES}),
     exclude=frozenset({VeraDtype.CONTINOUS_DETECTOR}),
 )
 ALLOWED_DTYPES_: list[VeraDtype] = SPEC.allowed()

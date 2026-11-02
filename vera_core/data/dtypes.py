@@ -28,7 +28,7 @@ class VeraDim(StrEnum):
     NODE = "node"
     GROUP = "group"
     SURFACE = "surface"
-    RADIAL_MODES = "radial_modes"
+    RADIAL_NODES = "radial_nodes"
 
 
 @dataclass(frozen=True)
@@ -154,7 +154,7 @@ class VeraDtype(Enum):
     ASSY_SURFACE = 26
     PIN_ENERGY = 27
     COMP_PIN_ENERGY = 28
-    PIN_RADIAL_MODES = 29
+    PIN_RADIAL_NODES = 29
 
     def __str__(self):
         return self.name
@@ -302,7 +302,7 @@ class VeraDtype(Enum):
             axes[VeraDim.SURFACE] = info.surface_idx
 
         if info.radial_modes_idx is not None:
-            axes[VeraDim.RADIAL_MODES] = info.radial_modes_idx
+            axes[VeraDim.RADIAL_NODES] = info.radial_modes_idx
 
         return axes
 
@@ -313,7 +313,7 @@ _INFO = {
     VeraDtype.PIN_ENERGY: _Info(
         group_idx=0, pin_idxs=(1, 2), axial_idx=3, assembly_id_idx=4, fuel_pin=True
     ),
-    VeraDtype.PIN_RADIAL_MODES: _Info(
+    VeraDtype.PIN_RADIAL_NODES: _Info(
         radial_modes_idx=0,
         fixed_idxs={1: 0},
         pin_idxs=(2, 3),
@@ -893,7 +893,7 @@ def build_core_dtypes(
             }
         if radial_modes:
             shape_to_dtype |= {
-                (radial_modes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_MODES
+                (radial_modes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_NODES
             }
     if comp_nax and comp_nass and (comp_nax != nax or comp_nass != nass):
         shape_to_dtype |= {

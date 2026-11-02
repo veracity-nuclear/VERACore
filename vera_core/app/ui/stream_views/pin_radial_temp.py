@@ -34,7 +34,7 @@ def option_for(view_id):
         "multi_picker": False,
         "owns_color_bar": True,  # sets its own live range; skips the shared one
         "icon": "mdi-thermometer",
-        "allowed_categories": [VeraDtype.PIN_RADIAL_MODES.title],
+        "allowed_categories": [VeraDtype.PIN_RADIAL_NODES.title],
     }
 
 
@@ -160,7 +160,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         except RuntimeError:
             return None, {msg_key: f"Dataset {name} not found", map_key: []}
         dtype = dataset.dataset_type
-        if dtype != VeraDtype.PIN_RADIAL_MODES:
+        if dtype != VeraDtype.PIN_RADIAL_NODES:
             return None, {msg_key: f"{name} is not a radial temperature profile", map_key: []}
 
         core = src.core

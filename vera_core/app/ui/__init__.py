@@ -128,6 +128,8 @@ SESSION_VIEW_FIELDS = (
     "crop_x",
     "crop_y",
     "crop_z",
+    "selected_time_axis",
+    "time_axes",
 )
 
 
@@ -171,7 +173,12 @@ def _copy_value(value):
     return list(value) if isinstance(value, (list, tuple)) else value
 
 
-def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQueue):
+def initialize(
+    server: Server,
+    registry: VeraDataRegistry,
+    state_queue: StateQueue,
+    layout_file: str | None = None,
+):
     state, ctrl = server.state, server.controller
     state.trame__title = "VERACore"
 
@@ -544,7 +551,9 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         nonlocal activation_done
         registry.remove_src(src_id)
         stream_id = src_id if state.ports_opened.pop(src_id, None) is not None else None
-        StreamMenu.streams.pop(src_id, None)
+        stream = StreamMenu.streams.pop(src_id, None)
+        if stream is not None:
+            stream.close()
         StreamMenu.set_states_received(state, src_id, None)
         if stream_id is not None:
             stream_full_id = generate_stream_identifier(stream_id)
@@ -648,9 +657,15 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
                     open_vera_file_data_source(path, core_overrides=file_overrides.get(path, {})),
                     src_id=src_id,
                 )
-            for src_id, port in session.stream_ports.items():
+            for src_id, stream_info in session.stream_ports.items():
+                port = stream_info.get("stream_port")
+                request_port = stream_info.get("request_port")
+                config_path = stream_info.get("config_file")
+                if not Path(config_path).is_file():
+                    print("cannot find config", config_path)
+                    continue
                 print("connecting to stream", port)
-                ctrl.connect_stream(port, src_id)
+                ctrl.connect_stream(port, src_id, request_port, config_path)
             if session.default_src_id in registry:
                 registry.default_src_id = session.default_src_id
 
@@ -736,3 +751,5 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
     if registry.has_src():
         # A source came from the command line, so run the setup now.
         activate_src()
+    elif layout_file is not None:
+        ctrl.load_session(layout_file)

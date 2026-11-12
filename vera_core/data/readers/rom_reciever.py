@@ -110,8 +110,8 @@ class LiveRomDatasetSource(DatasetSource):
     def __init__(
         self,
         scalars: dict[str, float],
-        reduced_state: np.ndarray,
-        bases: RomBasis | list[RomBasis],
+        reduced_state: np.ndarray | None = None,
+        bases: RomBasis | list[RomBasis] | None = None,
         scale: float = 1.0,
         provenance: str = "<rom>",
         dataset_dtypes: dict[tuple, VeraDtype] | None = None,
@@ -122,9 +122,13 @@ class LiveRomDatasetSource(DatasetSource):
         self._arrays = arrays or {}
         self._scalars = {k: np.float64(v) for k, v in scalars.items()}
         self._forecasts = forecasts or {}
-        self._reduced_state = np.asarray(reduced_state, dtype=np.float64)
+        self._reduced_state = (
+            None if reduced_state is None else np.asarray(reduced_state, dtype=np.float64)
+        )
 
-        if isinstance(bases, RomBasis):
+        if self._reduced_state is None or bases is None:
+            bases = []
+        elif isinstance(bases, RomBasis):
             bases = [bases]
         self._basis_map = {
             name: (basis, basis.new_token()) for basis in bases for name in basis.names()
@@ -160,6 +164,8 @@ class LiveRomDatasetSource(DatasetSource):
         """
         if name in self._scalars or name in self._arrays:
             return None
+        if self._reduced_state is None:
+            return None
         basis_tuple = self._basis_map.get(name, None)
         if basis_tuple is None:
             return None
@@ -182,6 +188,8 @@ class LiveRomDatasetSource(DatasetSource):
         elif name in self._arrays:
             array = self._arrays[name]
         else:
+            if self._reduced_state is None:
+                return None
             basis_tuple = self._basis_map.get(name, None)
             if basis_tuple is None:
                 return None
@@ -309,7 +317,11 @@ class RomStream:
 def _build_config(config, stream: RomStream, config_idx: int | None = None):
     if config_idx is not None and str(config_idx) in config:
         config = config[str(config_idx)]
+    elif "rom" not in config:
+        config = next(iter(config.values()))
+
     rom = config["rom"]
+    mappings = config.get("mappings")
     basis = RomBasis(
         basis_matrix=np.array(rom["U_map"], dtype=float),
         full_state_shape=tuple(rom["full_state_shape"]),
@@ -343,7 +355,7 @@ def _build_config(config, stream: RomStream, config_idx: int | None = None):
         state_caching=False,
     )
     scale_name = rom["scale_name"]
-    return vera_source, bases, scale_name
+    return vera_source, bases, scale_name, mappings
 
 
 def _receive_config_request(stream):
@@ -388,13 +400,16 @@ def _receive_states(
     socket: zmq.Socket,
     stream: RomStream,
     vera_source: VeraDataSource,
-    bases: list[RomBasis],
-    scale_name: str,
+    bases: list[RomBasis] | None,
+    scale_name: str | None,
+    pub_mode: bool = False,
+    mappings: dict | None = None,
 ):
     """Receive and append live ROM states."""
     has_received_state = False
     idx = 0
-    router_mode = stream._request_port is None
+
+    router_mode = stream._request_port is None and not pub_mode
 
     if router_mode:
         socket.send(b"READY")
@@ -412,6 +427,24 @@ def _receive_states(
                     object_hook=msgpack_numpy.decode,
                     raw=False,
                 )
+
+            elif pub_mode:
+                try:
+                    frames = socket.recv_multipart()
+                except zmq.Again:
+                    continue
+
+                if len(frames) != 2:
+                    continue
+
+                topic, payload = frames
+
+                envelope = msgpack.unpackb(
+                    payload,
+                    object_hook=msgpack_numpy.decode,
+                    raw=False,
+                )
+                message = envelope["data"]
 
             else:
                 result = socket.recv_json()
@@ -432,14 +465,18 @@ def _receive_states(
             if isinstance(value, (int, float, bool, np.number))
             or (isinstance(value, np.ndarray) and value.ndim == 0)
         }
+
         field = message.get(PIN_TEMP_KEY)
+
         if field is not None:
             scalars |= {key: float(value) for key, value in field.items() if np.ndim(value) == 0}
+
         forecasts = {
             key: np.asarray(value, dtype=float)
             for key, value in message.items()
             if "forecast" in key and np.ndim(value) == 2
         }
+
         if "time_us" not in scalars:
             if "timestamp" in scalars:
                 scalars["time_us"] = int(scalars["timestamp"] * 1e6)
@@ -447,16 +484,28 @@ def _receive_states(
                 scalars["time_us"] = time.time_ns() // 1000
 
         arrays = {}
+        if mappings is not None:
+            for dataset_name in mappings.values():
+                if dataset_name is not None and dataset_name in message:
+                    arrays[dataset_name] = np.asarray(message[dataset_name], dtype=np.float64)
+
         if PIN_TEMP_KEY in message:
-            arrays = pin_temperature_datasets(
-                message[PIN_TEMP_KEY], core.get("pin_names"), core.get("axial_mesh")
+            arrays |= pin_temperature_datasets(
+                message[PIN_TEMP_KEY],
+                core.get("pin_names"),
+                core.get("axial_mesh"),
             )
+
+        reduced_state = message.get("reduced_state") or message.get("rom_state")
+        scale = 1.0
+        if reduced_state is not None and scale_name is not None:
+            scale = scalars[scale_name]
 
         ds_source = LiveRomDatasetSource(
             scalars=scalars,
-            reduced_state=message["reduced_state"],
-            bases=bases,
-            scale=scalars[scale_name],
+            reduced_state=reduced_state,
+            bases=bases if reduced_state is not None else None,
+            scale=scale,
             provenance=f"rom stream {stream.stream_id}",
             dataset_dtypes=core.shape_to_dtype,
             forecasts=forecasts,
@@ -470,17 +519,24 @@ def _receive_states(
             core=core,
         )
 
-        # The UI thread moves this into the source in drain().
         stream.pending.append(state)
 
         if stream.queue is not None and not has_received_state:
             has_received_state = True
-            stream.queue.update({stream.stream_id: True})
+            stream.queue.update(
+                {
+                    stream.stream_id: True,
+                }
+            )
 
         idx += 1
 
-        if stream.queue is not None and (idx - 1) % 3 == 0:
-            stream.queue.update({f"{stream.stream_id}_state_count": idx})
+        if stream.queue is not None and (idx - 1) % 4 == 0:
+            stream.queue.update(
+                {
+                    f"{stream.stream_id}_state_count": idx,
+                }
+            )
 
         if router_mode:
             socket.send(b"READY")
@@ -488,7 +544,9 @@ def _receive_states(
 
 def _data_receiver(stream: RomStream, config=None):
     context = zmq.Context()
-    router_mode = stream._request_port is None
+
+    pub_mode = config is not None and stream._request_port is None
+    router_mode = config is None and stream._request_port is None
 
     if router_mode:
         socket = context.socket(zmq.DEALER)
@@ -497,15 +555,25 @@ def _data_receiver(stream: RomStream, config=None):
         socket.setsockopt(zmq.SUBSCRIBE, b"")
 
     socket.setsockopt(zmq.RCVTIMEO, 200)
-    socket.connect(f"tcp://{stream.host}:{stream.port}")
+
+    endpoint = f"tcp://{stream.host}:{stream.port}"
+    socket.connect(endpoint)
 
     try:
         if router_mode:
             socket.send(b"HELLO")
 
         if config is not None:
-            core_config = stream.get_core_config(stream._request_port)
-            config_result = _build_config(config, stream, core_config)
+            if stream._request_port is not None:
+                core_config = stream.get_core_config(stream._request_port)
+            else:
+                core_config = None
+
+            config_result = _build_config(
+                config,
+                stream,
+                core_config,
+            )
 
         elif router_mode:
             config_result = _receive_config(
@@ -519,9 +587,10 @@ def _data_receiver(stream: RomStream, config=None):
             )
 
         if config_result is None:
+            print("config_result was None", flush=True)
             return
 
-        vera_source, bases, scale_name = config_result
+        vera_source, bases, scale_name, mappings = config_result
         stream.source = vera_source
 
         _receive_states(
@@ -530,13 +599,21 @@ def _data_receiver(stream: RomStream, config=None):
             vera_source,
             bases,
             scale_name,
+            pub_mode=pub_mode,
+            mappings=mappings,
         )
 
     except Exception as exc:
         stream.error = exc
 
         if stream.queue is not None:
-            stream.queue.update({f"{stream.stream_id}_error": str(exc)})
+            stream.queue.update(
+                {
+                    f"{stream.stream_id}_error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+
     finally:
+        print("closing stream socket", flush=True)
         socket.close()
         context.term()

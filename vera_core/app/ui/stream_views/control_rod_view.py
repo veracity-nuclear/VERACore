@@ -25,6 +25,7 @@ from vera_core.data.thresholds import apply_thresholds
 from vera_core.widgets import vera
 
 from ..color_presets import rgb_points
+from ..features import StreamMenu
 from ..helpers import get_thresholds, get_time, is_non_active_view
 from ..views import empty
 from ..views.volume_view import bg_for_theme, load_volume, pin_volume, schedule_fit
@@ -85,31 +86,31 @@ def rod_stroke(axial_mesh, stroke=None):
     return float(z_bottom - axial_mesh[0]), float(z_top - z_bottom)
 
 
-_layouts: "weakref.WeakKeyDictionary[VeraOutCore, tuple | None]" = weakref.WeakKeyDictionary()
+_layouts: "weakref.WeakKeyDictionary[VeraOutCore, tuple]" = weakref.WeakKeyDictionary()
 
 
 def rod_layout(core: VeraOutCore):
     """(names, {name: (row, col)}, (stroke_bottom, stroke_height)) for a core
-    that defines rods on its core-map grid, else None."""
-    if core not in _layouts:
-        names = core.get(ROD_NAMES)
-        rod_map = core.get(ROD_MAP)
-        layout = None
-        if (
-            names is not None
-            and rod_map is not None
-            and np.shape(rod_map) == np.shape(core.reduced_core_map)
-        ):
-            names = [_decode(n) for n in np.asarray(names).ravel()]
-            pins_per_cell = (max(core.npy or 1, 1), max(core.npx or 1, 1))
-            stroke = core.get(ROD_STROKE)
-            layout = (
-                names,
-                rod_cells(rod_map, names, pins_per_cell),
-                rod_stroke(core.axial_mesh, None if stroke is None else np.ravel(stroke)[:2]),
-            )
-        _layouts[core] = layout
-    return _layouts[core]
+    that defines rods on its core-map grid, else None.
+
+    Only found layouts are cached: a streamed core may receive rod data later.
+    """
+    if core in _layouts:
+        return _layouts[core]
+    names = core.get(ROD_NAMES)
+    rod_map = core.get(ROD_MAP)
+    if names is None or rod_map is None or np.shape(rod_map) != np.shape(core.reduced_core_map):
+        return None
+    names = [_decode(n) for n in np.asarray(names).ravel()]
+    pins_per_cell = (max(core.npy or 1, 1), max(core.npx or 1, 1))
+    stroke = core.get(ROD_STROKE)
+    layout = (
+        names,
+        rod_cells(rod_map, names, pins_per_cell),
+        rod_stroke(core.axial_mesh, None if stroke is None else np.ravel(stroke)[:2]),
+    )
+    _layouts[core] = layout
+    return layout
 
 
 def has_rod_data(src: VeraDataSource):
@@ -142,6 +143,7 @@ def _overlay_button(icon, **kwargs):
 def initialize(server, registry: VeraDataRegistry, view_id):
     state, ctrl = server.state, server.controller
     option = option_for(view_id)
+    state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
 
     view_key = f"grid_view_{view_id}"
     options_key = f"grid_options_{view_id}"
@@ -307,10 +309,13 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
     @state.change("src_tree_meta")
     def update_availability(**kwargs):
-        available = any(has_rod_data(registry.get(s)) for s in registry.src_ids())
+        # A shown card keeps its option: on session load a stream source is
+        # pending (not yet in the registry) until its first state arrives.
+        available = is_shown() or any(has_rod_data(registry.get(s)) for s in registry.src_ids())
         others = [o for o in state[options_key] if o["name"] != option["name"]]
         state[options_key] = [*others, option] if available else others
-        if is_shown() and not available:
+        src_id = state[src_key]
+        if is_shown() and src_id not in registry and src_id not in StreamMenu.streams:
             state[view_key] = empty.option_for(view_id)
 
     state.change(view_key, f"locked_{view_id}", src_key, array_key, "thresholds")(update_scene)

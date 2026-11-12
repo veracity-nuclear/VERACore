@@ -52,8 +52,10 @@ def main(server: Server | None | str = None, **kwargs):
     #     data_kwargs["required"] = True
 
     server.cli.add_argument("--data", **data_kwargs, default=None)
+    server.cli.add_argument("--layout", default=None)
     args, _ = server.cli.parse_known_args()
     data_file = args.data_file
+    layout_file = args.layout
 
     raw_queue = Queue()
     state_queue = StateQueue(raw_queue)
@@ -66,6 +68,11 @@ def main(server: Server | None | str = None, **kwargs):
         vera_out_file = open_vera_file_data_source(data_file)
         registry.add_src(src=vera_out_file, src_id=file_path.stem)
 
+    if layout_file is not None:
+        layout_path = Path(layout_file)
+        if not layout_path.is_file():
+            raise FileNotFoundError(f"{layout_file} must be an existing path to a file")
+
     f = partial(_reload, registry=registry, state_queue=state_queue)
 
     # Make UI auto reload
@@ -73,7 +80,7 @@ def main(server: Server | None | str = None, **kwargs):
 
     # Init application
     print("Initializing UI")
-    ui.initialize(server, registry, state_queue)
+    ui.initialize(server, registry, state_queue, layout_file)
 
     @server.controller.add("on_server_ready")
     def start_stream(**kwargs):

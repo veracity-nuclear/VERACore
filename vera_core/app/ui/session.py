@@ -43,12 +43,14 @@ class ViewSession:
     crop_y: list = field(default_factory=lambda: [0.0, 1.0])
     crop_z: list = field(default_factory=lambda: [0.0, 1.0])
     camera: dict | None = None
+    selected_time_axis: str = "state_count"
+    time_axes: list[str] = field(default_factory=lambda: ["state_count"])
 
 
 @dataclass
 class Session:
     version: int
-    stream_ports: list[tuple[str, int]]
+    stream_ports: dict
     file_paths: dict[str, str]
     file_overrides: FileOverrides
     default_src_id: str | None
@@ -93,6 +95,8 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
                 crop_y=list(state[f"crop_y_{vid}"]),
                 crop_z=list(state[f"crop_z_{vid}"]),
                 camera=state[f"camera_{vid}"] if state.has(f"camera_{vid}") else None,
+                selected_time_axis=state[f"selected_time_axis_{vid}"],
+                time_axes=list(state[f"time_axes_{vid}"]),
             )
         )
 

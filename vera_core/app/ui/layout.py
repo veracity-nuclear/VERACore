@@ -28,6 +28,7 @@ FOOTER_LABEL = """
     return names.map(function (name) { return name + ': ' + received[name]; }).join(' · ');
 })(stream_states_received)
 """
+AUTO_SCROLL = "{ autoScroll: { enabled: true, container: '.v-main', margin: 80, speed: 600 } }"
 
 
 def build_color_map_menu():
@@ -137,6 +138,8 @@ def build_grid_card(ctrl: Controller):
         v_bind="item",
         style="touch-action: none;",
         drag_ignore_from=".drag_ignore",
+        resize_option=(AUTO_SCROLL,),
+        drag_option=(AUTO_SCROLL,),
     ):
         with vuetify.VCard(
             style="height: 100%; display: flex; flex-direction: column;",
@@ -238,7 +241,9 @@ def build_grid_card(ctrl: Controller):
 
 
 def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegistry):
-    layout.content.style = "overflow: auto; margin: 36px 72px 35px 0px; padding: 0;"
+    layout.content.style = (
+        "overflow-y: auto; height: calc(100vh - 71px); margin: 36px 72px 35px 0px; padding: 0;"
+    )
     DeriveMenu.build_derived_dialog(state, ctrl, registry)
     DiffMenu.build_diff_dialog(state, ctrl, registry)
     ThresholdMenu.build_threshold_dialog(ctrl)
@@ -268,7 +273,7 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
             layout=("grid_layout", []),
             row_height=30,
             vertical_compact=True,
-            style="width: 100%; height: 100%;",
+            style="width: 100%; min-height: 100%; align-self: flex-start; padding-bottom: 50vh;",
         ):
             build_grid_card(ctrl)
 

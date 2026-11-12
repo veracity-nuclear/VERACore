@@ -242,7 +242,11 @@ def register_stream_menu_state_ctrl(
         )
 
         streams[stream_source_name] = stream
-        state.ports_opened[stream_source_name] = port
+        state.ports_opened[stream_source_name] = {
+            "stream_port": port,
+            "request_port": request_port,
+            "config_file": config_path,
+        }
 
         state.stream_connecting = True
         state.stream_error = ""

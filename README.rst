@@ -35,7 +35,7 @@ Get the code base and build its widgets
 
 .. code-block:: console
 
-    git clone git@github.com:Kitware/VERACore.git
+    git clone git@github.com:veracity-nuclear/VERACore.git
     cd VERACore
 
     # Build the custom UI widgets
@@ -58,20 +58,15 @@ Run the application to test out your changes
 Licensing
 ----------------------------------------
 
-VERACore is provided as an open source solution and follows the `Apache Software License <https://github.com/Kitware/VERACore/blob/master/LICENSE>`_
+Copyright 2026 Veracity Nuclear, Inc. Licensed under the
+`Apache License 2.0 <LICENSE>`_.
 
+VERACore is derived from the original `VERACore <https://github.com/Kitware/VERACore>`_
+by Kitware, Inc. (Copyright 2022, Kitware, Inc.), also released under the Apache License 2.0.
+See `NOTICE <NOTICE>`_ for attribution.
 
-python -m nuitka VeraCore.py \
-    --mode=app \
-    --macos-app-icon=VeraCoreIcon.icns \
-    --include-package-data=vera_core \
-    --include-package-data=trame \
-    --include-package-data=trame_client \
-    --include-package-data=trame_server \
-    --include-package-data=trame_vuetify \
-    --include-package-data=trame_vtk \
-    --include-package-data=trame_plotly \
-    --include-package-data=trame_grid \
-    --include-package-data=plotly \
-    --include-package=plotly.graph_objs \
-    --include-distribution-metadata=vera-core
+- `DISCLAIMER.md <DISCLAIMER.md>`_: no warranty, **not qualified for nuclear safety-related
+  use**, and export-control responsibilities.
+- `TRADEMARKS.md <TRADEMARKS.md>`_: the license does not cover the VERACore name or logos.
+- `CONTRIBUTING.rst <CONTRIBUTING.rst>`_: contributions require a DCO sign-off.
+- `SECURITY.md <SECURITY.md>`_: report vulnerabilities privately.

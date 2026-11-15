@@ -1,6 +1,17 @@
 VERACore
+Copyright 2026 Veracity Nuclear, Inc.
 
-   This software is derived from VERACore by Kitware Inc.
-   (Copyright 2022, Kitware Inc.), originally released under the
-   Apache License 2.0. It has been substantially modified by
-   Veracity, 2026.
+This product includes software developed by Kitware, Inc.
+(https://www.kitware.com/), originally released as VERACore under the
+Apache License, Version 2.0:
+    Copyright (c) 2022, Kitware, Inc.
+This software is derived from that work and has been substantially modified
+by Veracity Nuclear, Inc.
+
+Licensed under the Apache License, Version 2.0 (see LICENSE). This software is
+provided "AS IS", without warranties or conditions of any kind. See DISCLAIMER.md
+for important limitations on nuclear safety-related use and export control.
+
+"VERACore" and the Veracity name and logos are trademarks of Veracity
+Nuclear, Inc. The Apache License does not grant permission to use them;
+see TRADEMARKS.md.

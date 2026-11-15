@@ -1,0 +1,10 @@
+# Every change needs review from a Veracity Nuclear maintainer.
+# Replace with a team (e.g. @veracity-nuclear/maintainers) once one exists.
+*                       @jsalem5
+
+# Legal and governance files
+/LICENSE                @jsalem5
+/NOTICE                 @jsalem5
+/DISCLAIMER.md          @jsalem5
+/TRADEMARKS.md          @jsalem5
+/.github/               @jsalem5

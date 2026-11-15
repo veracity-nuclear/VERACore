@@ -1,3 +1,8 @@
+# Copyright 2026 Veracity Nuclear, LLC
+# SPDX-License-Identifier: Apache-2.0
+#
+# Originally from the Veracity pyvera package.
+
 from __future__ import annotations
 
 from enum import Flag, auto

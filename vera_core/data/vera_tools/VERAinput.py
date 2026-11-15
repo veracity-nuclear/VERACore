@@ -1,3 +1,8 @@
+# Copyright 2026 Veracity Nuclear, LLC
+# SPDX-License-Identifier: Apache-2.0
+#
+# Originally from the Veracity pyvera package.
+
 import json
 import os
 import xml.etree.ElementTree as ET

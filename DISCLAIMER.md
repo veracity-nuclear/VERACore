@@ -4,7 +4,7 @@
 
 VERACore is provided "AS IS", without warranties or conditions of any kind,
 express or implied, as set out in Sections 7 and 8 of the
-[Apache License, Version 2.0](LICENSE). In no event shall Veracity Nuclear, Inc.,
+[Apache License, Version 2.0](LICENSE). In no event shall Veracity Nuclear, LLC,
 Kitware, Inc., or any contributor be liable for any damages arising from the
 use of this software.
 
@@ -26,7 +26,7 @@ Nuclear, Inc. states otherwise in a separate written agreement.
 
 VERACore is publicly available, general-purpose visualization software. Its
 source code contains no reactor design data, nuclear data libraries, or
-simulation codes. Veracity Nuclear, Inc. makes no representation about the
+simulation codes. Veracity Nuclear, LLC makes no representation about the
 export-control status of any data you load into or produce with VERACore.
 
 You are responsible for complying with all applicable export-control and

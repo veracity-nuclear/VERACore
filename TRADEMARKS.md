@@ -6,7 +6,7 @@ That license covers the code. It does **not** cover the names, logos, or icons
 
 "VERACore", "Veracity", "Veracity Nuclear", and the related logos and icons
 (including `VeraCoreIcon.icns`, `VeraCoreIco.ico`, and
-`vera_core/app/ui/assets/logo.svg`) are trademarks of Veracity Nuclear, Inc.
+`vera_core/app/ui/assets/logo.svg`) are trademarks of Veracity Nuclear, LLC
 
 ## You may
 
@@ -19,12 +19,12 @@ That license covers the code. It does **not** cover the names, logos, or icons
 
 - Distribute a modified version, fork, or derived product under the VERACore
   name or logo, or a confusingly similar one.
-- Use the marks in a way that implies Veracity Nuclear, Inc. endorses,
+- Use the marks in a way that implies Veracity Nuclear, LLC endorses,
   sponsors, supports, or has qualified your product or service.
 - Use the marks in a company, product, or domain name.
 
 If you distribute a modified version, give it a different name and logo, and
 remove the official icons from your builds.
 
-To ask for permission, contact Veracity Nuclear, Inc. through the repository
+To ask for permission, contact Veracity Nuclear, LLC through the repository
 owner's GitHub profile.

@@ -58,7 +58,7 @@ Run the application to test out your changes
 Licensing
 ----------------------------------------
 
-Copyright 2026 Veracity Nuclear, Inc. Licensed under the
+Copyright 2026 Veracity Nuclear, LLC Licensed under the
 `Apache License 2.0 <LICENSE>`_.
 
 VERACore is derived from the original `VERACore <https://github.com/Kitware/VERACore>`_

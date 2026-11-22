@@ -6,7 +6,7 @@ from vera_core.data.dtypes import Surface, VeraDim, VeraDtype, point_indices
 from vera_core.data.model import VeraDataSource
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import get_safe_idxs, is_non_active_view
+from ..helpers import get_safe_idxs, is_non_active_view, slot_router
 from .selection import ui_selection
 
 
@@ -25,7 +25,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -37,19 +37,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state.setdefault(headers_key, [])
     state.setdefault(rows_key, [])
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "selected_surface",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_table(**kwargs):
+    def update_table():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -106,6 +94,16 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
         state[headers_key] = headers
         state[rows_key] = rows
+
+    slot_router(
+        server,
+        "table_view",
+        ["selected_assembly_ij", "selected_layer", "selected_i", "selected_j", "selected_surface"],
+    ).add(
+        view_id,
+        update_table,
+        [selected_array_key, selected_src_key, f"grid_view_{view_id}", f"locked_{view_id}"],
+    )
 
     table_options = {
         "headers": (headers_key, []),

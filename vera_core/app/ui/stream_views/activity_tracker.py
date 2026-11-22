@@ -11,7 +11,7 @@ from vera_core.data.readers.rom_reciever import RomStream
 from vera_core.data.registry import VeraDataRegistry
 
 from ..features.StreamMenu import stream_src_ids, streams
-from ..helpers import get_time, is_non_active_view
+from ..helpers import get_time, is_non_active_view, slot_router
 from ..views import empty
 from ..views.time_plot import DATE_AXES, to_x
 
@@ -265,8 +265,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         activity_cache[key] = (first, values)
         return values
 
-    @state.change("src_tree_meta")
-    def update_availability(**kwargs):
+    def update_availability():
         activity_cache.clear()
         sources = stream_src_ids(registry)
         state.stream_src_ids = sources
@@ -275,27 +274,14 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         if is_shown():
             sync_source()
 
-    @state.change(view_key)
-    def on_view_selected(**kwargs):
+    def on_view_selected():
         if is_shown():
             sync_source()
 
-    @state.change(*form_keys)
-    def validate(**kwargs):
+    def validate():
         state[error_key] = build_sample(*(state[k] for k in form_keys))[1]
 
-    @state.change(
-        src_key,
-        view_key,
-        f"locked_{view_id}",
-        "max_time",
-        "src_tree_meta",
-        "dark_mode",
-        applied_goal_key,
-        log_key,
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def refresh(**kwargs):
+    def refresh():
         update_fn = getattr(ctrl, update_fn_name, None)
         src_id = state[src_key]
         if (
@@ -329,6 +315,21 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 state["dark_mode"],
             )
         )
+
+    slot_router(
+        server, "activity_availability", ["src_tree_meta"], on_active_state_change=False
+    ).add(view_id, update_availability)
+    slot_router(server, "activity_view_selected", [], on_active_state_change=False).add(
+        view_id, on_view_selected, [view_key]
+    )
+    slot_router(server, "activity_validate", [], on_active_state_change=False).add(
+        view_id, validate, list(form_keys)
+    )
+    slot_router(server, "activity_view", ["max_time", "src_tree_meta", "dark_mode"]).add(
+        view_id,
+        refresh,
+        [src_key, view_key, f"locked_{view_id}", applied_goal_key, log_key],
+    )
 
     def on_plot_click(event):
         points = (event or {}).get("points") or []

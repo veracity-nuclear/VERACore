@@ -8,7 +8,14 @@ from vera_core.data.registry import VeraDataRegistry
 # from vera_core.data.renders import AssemblyView, Selection
 from vera_core.widgets import vera
 
-from ..helpers import get_safe_idxs, get_thresholds, is_non_active_view, pick_group, set_info
+from ..helpers import (
+    get_safe_idxs,
+    get_thresholds,
+    is_non_active_view,
+    pick_group,
+    set_info,
+    slot_router,
+)
 from . import MAX_VIS_GROUPS
 from .save_image import register_photo_state
 
@@ -24,7 +31,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -46,19 +53,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
     # saved_sel: Selection | None = None
 
-    @state.change(
-        "assembly_view_size",
-        selected_array_key,
-        selected_src_key,
-        selected_group_key,
-        "selected_assembly_ij",
-        "selected_layer",
-        "thresholds",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_assembly_view(**kwargs):
+    def update_assembly_view():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -94,6 +89,22 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             state[assembly_keys[idx]] = images[idx] if idx < num_groups else []
         state[n_groups_key] = num_groups
         set_info(view_id, state, registry)
+
+    slot_router(
+        server,
+        "assembly_view",
+        ["assembly_view_size", "selected_assembly_ij", "selected_layer", "thresholds"],
+    ).add(
+        view_id,
+        update_assembly_view,
+        [
+            selected_array_key,
+            selected_src_key,
+            selected_group_key,
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; display: flex; flex-direction: row;"

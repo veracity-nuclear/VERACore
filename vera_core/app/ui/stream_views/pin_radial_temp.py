@@ -7,7 +7,7 @@ from vera_core.data.dtypes import VeraDtype
 from vera_core.data.registry import VeraDataRegistry
 from vera_core.widgets import vera
 
-from ..helpers import get_safe_idxs, is_non_active_view
+from ..helpers import get_safe_idxs, is_non_active_view, slot_router
 
 # Core datasets read when present; each one only adds detail to the plot.
 RADII_KEY = "fuel_temp_radii_cm"
@@ -247,21 +247,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure, updates
 
-    @state.change(
-        f"selected_array_{view_id}",
-        f"selected_src_id_{view_id}",
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        mode_key,
-        axis_key,
-        "dark_mode",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_pin_temp(**kwargs):
+    def update_pin_temp():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         figure, updates = build()
@@ -269,6 +255,23 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         update_fn = getattr(ctrl, update_fn_name, None)
         if figure is not None and update_fn is not None:
             update_fn(figure)
+
+    slot_router(
+        server,
+        "pin_temp_view",
+        ["selected_assembly_ij", "selected_layer", "selected_i", "selected_j", "dark_mode"],
+    ).add(
+        view_id,
+        update_pin_temp,
+        [
+            f"selected_array_{view_id}",
+            f"selected_src_id_{view_id}",
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+            mode_key,
+            axis_key,
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; width: 100%; display: flex; flex-direction: column;"

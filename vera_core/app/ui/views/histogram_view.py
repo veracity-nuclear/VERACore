@@ -6,7 +6,7 @@ from trame.widgets import html, plotly, vuetify
 from vera_core.data.dtypes import Surface, VeraDataset, VeraDtype
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view
+from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view, slot_router
 
 ALL_ASSEMBLIES, ASSEMBLY, PIN = "all_assemblies", "assembly", "pin"
 LAYER, ALL = "layer", "all"
@@ -181,27 +181,36 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure
 
-    @state.change(
-        f"selected_array_{view_id}",
-        f"selected_src_id_{view_id}",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        f"hist_radial_{view_id}",
-        f"hist_axial_{view_id}",
-        "selected_layer",
-        "selected_surface",
-        "selected_assembly_ij",
-        "selected_i",
-        "selected_j",
-        "dark_mode",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def on_cell_change(**kwargs):
+    def on_cell_change():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         update_fn = getattr(ctrl, update_fn_name, None)
         if update_fn is not None:
             update_fn(create_histogram())
+
+    slot_router(
+        server,
+        "histogram",
+        [
+            "selected_layer",
+            "selected_surface",
+            "selected_assembly_ij",
+            "selected_i",
+            "selected_j",
+            "dark_mode",
+        ],
+    ).add(
+        view_id,
+        on_cell_change,
+        [
+            f"selected_array_{view_id}",
+            f"selected_src_id_{view_id}",
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+            f"hist_radial_{view_id}",
+            f"hist_axial_{view_id}",
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "; ".join(

@@ -15,6 +15,7 @@ from ..helpers import (
     get_safe_idxs,
     is_non_active_view,
     set_info,
+    slot_router,
 )
 from ._core_grid import core_labels, format_for_vis, nan_out_non_fuel_locs
 
@@ -142,7 +143,7 @@ def create_cips_view(
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -187,15 +188,12 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         last_names = names
         return changed or not state[lock_flag]
 
-    @state.change("selected_assembly_ij")
-    def update_info(**kwargs):
+    def update_info():
         if is_non_active_view(state, view_id, option):
             return
         set_info(view_id, state, registry)
 
-    @state.change(multi_key, "selected_layer", "thresholds", f"grid_view_{view_id}", lock_flag)
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_cips_view(**kwargs):
+    def update_cips_view():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -223,6 +221,13 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[core_cols_key] = payload["core_cols"]
         state[aspect_ratio_key] = payload["aspect_ratio"]
         set_info(view_id, state, registry)
+
+    slot_router(
+        server, "cips_view_info", ["selected_assembly_ij"], on_active_state_change=False
+    ).add(view_id, update_info)
+    slot_router(server, "cips_view", ["selected_layer", "thresholds"]).add(
+        view_id, update_cips_view, [multi_key, f"grid_view_{view_id}", lock_flag]
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; display: flex; flex-direction: row;"

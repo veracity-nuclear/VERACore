@@ -23,7 +23,7 @@ from vera_core.data.thresholds import apply_thresholds
 from vera_core.widgets import vera
 
 from ..color_presets import rgb_points
-from ..helpers import get_thresholds, get_time, is_view_locked
+from ..helpers import get_thresholds, get_time, is_view_locked, slot_router
 
 _OPACITY_POINTS = [
     (-10.0, 1.0),
@@ -455,8 +455,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         else:
             state[f"camera_{view_id}"] = None
 
-    @state.change(f"camera_{view_id}")
-    def _on_camera_changed(**kwargs):
+    def _on_camera_changed():
         ctx = _views.get(view_id)
         if ctx is None:
             return
@@ -472,40 +471,38 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             if ctx["has_data"]:
                 schedule_fit(ctx)
 
-    @state.change("dark_mode")
-    def _on_theme_changed(**kwargs):
-        _update_background(server, view_id)
-
-    @state.change(f"grid_view_{view_id}", f"locked_{view_id}")
-    def _on_slot_changed(**kwargs):
+    def _on_volume_inputs_changed():
         if _is_active(state, view_id):
             _update_volume(server, registry, view_id)
 
-    @state.change(f"selected_array_{view_id}", f"selected_src_id_{view_id}", "thresholds")
-    def _on_selection_changed(**kwargs):
-        if _is_active(state, view_id):
-            _update_volume(server, registry, view_id)
-
-    @state.change(f"color_range_{view_id}_0")
-    def _on_color_changed(**kwargs):
-        if _is_active(state, view_id):
-            _update_color(server, view_id)
-
-    @state.change(
-        f"crop_enabled_{view_id}",
-        f"crop_mode_{view_id}",
-        f"crop_x_{view_id}",
-        f"crop_y_{view_id}",
-        f"crop_z_{view_id}",
+    # _update_color, _update_background and _update_crop check _is_active themselves.
+    slot_router(server, "volume_view", ["thresholds"]).add(
+        view_id,
+        _on_volume_inputs_changed,
+        [
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+            f"selected_array_{view_id}",
+            f"selected_src_id_{view_id}",
+        ],
     )
-    def _on_crop_changed(**kwargs):
-        _update_crop(server, view_id)
-
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def _on_state_index_changed(**kwargs):
-        if _is_active(state, view_id):
-            _update_volume(server, registry, view_id)
-
-    @state.change("color_preset")
-    def _on_preset_changed(**kwargs):
-        _update_color(server, view_id)
+    slot_router(server, "volume_view_color", ["color_preset"], on_active_state_change=False).add(
+        view_id, lambda: _update_color(server, view_id), [f"color_range_{view_id}_0"]
+    )
+    slot_router(server, "volume_view_theme", ["dark_mode"], on_active_state_change=False).add(
+        view_id, lambda: _update_background(server, view_id)
+    )
+    slot_router(server, "volume_view_crop", [], on_active_state_change=False).add(
+        view_id,
+        lambda: _update_crop(server, view_id),
+        [
+            f"crop_enabled_{view_id}",
+            f"crop_mode_{view_id}",
+            f"crop_x_{view_id}",
+            f"crop_y_{view_id}",
+            f"crop_z_{view_id}",
+        ],
+    )
+    slot_router(server, "volume_view_camera", [], on_active_state_change=False).add(
+        view_id, _on_camera_changed, [f"camera_{view_id}"]
+    )

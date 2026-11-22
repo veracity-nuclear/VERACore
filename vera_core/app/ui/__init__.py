@@ -29,13 +29,13 @@ from .features import (
 from .features.appdata import validate_file_overrides
 from .helpers import (
     decode_tokens,
-    default_dataset_name,
     encode_tokens,
     format_label,
     get_next_y_from_layout,
     get_thresholds,
     get_time,
     is_view_locked,
+    slot_router,
 )
 from .layout import build_layout
 from .session import Session, ViewSession, recipe_sources
@@ -60,7 +60,7 @@ from .views import (
 DEFAULT_NB_ROWS = 8
 # Color bars span every state (True) or only the displayed state (False).
 COLOR_ALL_STATES_DEFAULT = False
-NUM_VIEW_SLOTS = 10
+NUM_VIEW_SLOTS = 40
 
 NO_DATASET_LABEL = "No dataset"
 NO_SELECTION_LABEL = "Select datasets"
@@ -269,6 +269,10 @@ def initialize(
             state[f"selected_label_{view_id}"] = NO_DATASET_LABEL
         _set_multi_selection(view_id, [])
 
+    def _slots_on_grid():
+        """Ids of the slots that have a card"""
+        return [item["i"] for item in state.grid_layout]
+
     range_cache = StateRangeCache()
 
     def _state_group_ranges(src: VeraDataSource, state_idx, array_name, group, thresholds):
@@ -377,14 +381,7 @@ def initialize(
             module.initialize(server, registry, view_id)
 
     def _register_view_watchers(view_id):
-        @state.change(
-            f"selected_src_id_{view_id}",
-            f"selected_array_{view_id}",
-            f"selected_group_{view_id}",
-            f"multi_selected_{view_id}",
-            f"locked_{view_id}",
-        )
-        def _on_selection_change(**kwargs):
+        def _on_selection_change():
             _recompute_card_range(view_id)
             src_id = state[f"selected_src_id_{view_id}"]
             array_name = state[f"selected_array_{view_id}"]
@@ -394,15 +391,13 @@ def initialize(
                     array_name, state_idx=get_time(state, view_id)
                 )
 
-        @state.change("thresholds")
-        def _on_thres_range_changed(**kwargs):
+        def _on_thres_range_changed():
             if is_view_locked(state, view_id):
                 return
             _recompute_card_range(view_id)
 
-        @state.change(f"grid_view_{view_id}")
         @requires_src
-        def _on_view_change(**kwargs):
+        def _on_view_change():
             """Re-point the card at datasets the newly selected view accepts."""
             option = state[f"grid_view_{view_id}"]
             if option.get("picker") is False:
@@ -430,6 +425,25 @@ def initialize(
             select_dataset(view_id, *resolved[0])
             if multi:
                 _set_multi_selection(view_id, resolved)
+            _recompute_card_range(view_id)
+
+        slot_router(server, "ui_selection", [], on_active_state_change=False).add(
+            view_id,
+            _on_selection_change,
+            [
+                f"selected_src_id_{view_id}",
+                f"selected_array_{view_id}",
+                f"selected_group_{view_id}",
+                f"multi_selected_{view_id}",
+                f"locked_{view_id}",
+            ],
+        )
+        slot_router(server, "ui_thresholds", ["thresholds"], on_active_state_change=False).add(
+            view_id, _on_thres_range_changed
+        )
+        slot_router(server, "ui_view_change", [], on_active_state_change=False).add(
+            view_id, _on_view_change, [f"grid_view_{view_id}"]
+        )
 
     _init_global_state()
 
@@ -456,16 +470,16 @@ def initialize(
         """Fan the selected state index out to every view."""
         selected_time = int(selected_time)
         registry.change_all_active_state(selected_time)
-        ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time, **kwargs)
+        ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time)
         if state.color_all_states:
             return  # the range already spans every state
-        for view_id in all_view_ids:
+        for view_id in _slots_on_grid():
             if not is_view_locked(state, view_id):
                 _recompute_card_range(view_id)
 
     @state.change("color_all_states")
     def color_all_states_changed(**kwargs):
-        for view_id in all_view_ids:
+        for view_id in _slots_on_grid():
             _recompute_card_range(view_id)
 
     @state.change("src_tree_meta")
@@ -474,7 +488,7 @@ def initialize(
         state.max_layer = max(len(registry.global_axial_mesh) - 1, 0)
         if state.color_all_states:
             # States may have been added or dropped; only new ones are read.
-            for view_id in all_view_ids:
+            for view_id in _slots_on_grid():
                 _recompute_card_range(view_id)
 
     def _reset_view_pool(used_ids=()):
@@ -715,7 +729,6 @@ def initialize(
 
         src = registry.default_src
         default_id = registry.default_src_id
-        default_name = default_dataset_name(src.default_datasets())
         ny, nx, nz = src.core.core_shape[:3]
 
         with state:
@@ -729,10 +742,7 @@ def initialize(
             state.max_time = registry.max_state
             state.selected_time = 0
 
-            for view_id in all_view_ids:
-                select_dataset(view_id, default_id, default_name)
-                _set_multi_selection(view_id, [(default_id, default_name, None)])
-                _recompute_card_range(view_id)
+            # Cards added later get a dataset from _on_view_change when a view is picked.
             for module, x, y, w, h in DEFAULT_ARRANGEMENT:
                 _place(module, default_id, x, y, w, h)
 

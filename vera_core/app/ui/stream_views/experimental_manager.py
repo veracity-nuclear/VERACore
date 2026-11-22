@@ -14,6 +14,7 @@ from vera_core.data.readers.rom_reciever import RomStream
 from vera_core.data.registry import VeraDataRegistry
 
 from ..features.StreamMenu import stream_src_ids, streams
+from ..helpers import slot_router
 from ..views import empty
 
 PLAN_FLUX_LOCATIONS: list[str] = []
@@ -458,8 +459,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             )
         )
 
-    @state.change("src_tree_meta")
-    def update_availability(**kwargs):
+    def update_availability():
         name, _ = planner_stream(registry)
         available = name is not None
         state[key("controller")] = name or ""
@@ -468,9 +468,15 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         if is_shown() and not available:
             state[view_key] = empty.option_for(view_id)
 
-    @state.change(view_key, "dark_mode")
-    def redraw(**kwargs):
+    def redraw():
         draw(state[key("replay_k")] or None)
+
+    slot_router(
+        server, "experiment_availability", ["src_tree_meta"], on_active_state_change=False
+    ).add(view_id, update_availability)
+    slot_router(server, "experiment_redraw", ["dark_mode"], on_active_state_change=False).add(
+        view_id, redraw, [view_key]
+    )
 
     async def request(payload):
         """Send one controller request; errors come back as a status dict."""
@@ -662,19 +668,24 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         finally:
             session["player"] = None
 
-    @state.change(key("playing"))
-    def on_playing(**kwargs):
+    def on_playing():
         if state[key("playing")] and session["player"] is None:
             session["player"] = asynchronous.create_task(play())
 
-    @state.change(key("replay_k"))
-    def on_replay_k(**kwargs):
+    def on_replay_k():
         k = state[key("replay_k")]
         if not k or session["plan"] is None:
             return
         n = state[key("replay_n")]
         state[key("readout")] = cursor_readout(session["plan"], k, session["pv"]) if k < n else ""
         draw(k)
+
+    slot_router(server, "experiment_playing", [], on_active_state_change=False).add(
+        view_id, on_playing, [key("playing")]
+    )
+    slot_router(server, "experiment_replay", [], on_active_state_change=False).add(
+        view_id, on_replay_k, [key("replay_k")]
+    )
 
     def toggle_form():
         state[key("form_open")] = not state[key("form_open")]

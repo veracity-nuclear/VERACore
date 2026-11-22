@@ -14,6 +14,7 @@ from ..helpers import (
     is_non_active_view,
     pick_group,
     set_info,
+    slot_router,
 )
 from . import MAX_VIS_GROUPS
 from .save_image import notification, register_photo_state, take_photo
@@ -32,7 +33,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -73,23 +74,12 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
     saved_sel: Selection | None = None
 
-    @state.change("selected_assembly_ij")
-    def update_info(**kwargs):
+    def update_info():
         if is_non_active_view(state, view_id, option):
             return
         set_info(view_id, state, registry)
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        selected_group_key,
-        "selected_layer",
-        "thresholds",
-        f"grid_view_{view_id}",
-        lock_flag,
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_core_view(**kwargs):
+    def update_core_view():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -133,6 +123,21 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[core_cols_key] = core_slice.max_columns
         state[names_key] = vera_source.core.assembly_names(core_slice.dtype)
         set_info(view_id, state, registry)
+
+    slot_router(
+        server, "core_view_info", ["selected_assembly_ij"], on_active_state_change=False
+    ).add(view_id, update_info)
+    slot_router(server, "core_view", ["selected_layer", "thresholds"]).add(
+        view_id,
+        update_core_view,
+        [
+            selected_array_key,
+            selected_src_key,
+            selected_group_key,
+            f"grid_view_{view_id}",
+            lock_flag,
+        ],
+    )
 
     can_label = f"{assembly_size_key} > 0 && {assembly_size_key} <= {MAX_LABEL_SIDE}"
     with DivLayout(server, template_name=option["name"]) as layout:

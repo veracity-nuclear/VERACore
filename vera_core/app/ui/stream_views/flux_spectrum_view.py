@@ -6,7 +6,7 @@ from trame.widgets import html, plotly
 from vera_core.data.dtypes import VeraDtype, point_indices
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import get_safe_idxs, is_non_active_view
+from ..helpers import get_safe_idxs, is_non_active_view, slot_router
 from ..views.selection import point_label, ui_selection
 
 ENERGY_BOUNDS_KEY = "flux_energy_bins"
@@ -137,20 +137,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         figure = spectrum_figure(bounds, per_lethargy, dataset.physical_units, state.dark_mode)
         return figure, title, ""
 
-    @state.change(
-        f"selected_array_{view_id}",
-        f"selected_src_id_{view_id}",
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        "selected_surface",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "dark_mode",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_spectrum(**kwargs):
+    def update_spectrum():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         figure, title, msg = build()
@@ -159,6 +146,28 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         update_fn = getattr(ctrl, update_fn_name, None)
         if figure is not None and update_fn is not None:
             update_fn(figure)
+
+    slot_router(
+        server,
+        "spectrum_view",
+        [
+            "selected_assembly_ij",
+            "selected_layer",
+            "selected_i",
+            "selected_j",
+            "selected_surface",
+            "dark_mode",
+        ],
+    ).add(
+        view_id,
+        update_spectrum,
+        [
+            f"selected_array_{view_id}",
+            f"selected_src_id_{view_id}",
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; width: 100%; display: flex; flex-direction: column;"

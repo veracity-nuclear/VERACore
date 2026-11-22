@@ -7,7 +7,13 @@ from vera_core.data.analysis.axial_lines import AxialLines
 from vera_core.data.dtypes import VeraDim
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import convert_ji_to_node, decode_tokens, get_safe_idxs, is_non_active_view
+from ..helpers import (
+    convert_ji_to_node,
+    decode_tokens,
+    get_safe_idxs,
+    is_non_active_view,
+    slot_router,
+)
 
 SEP = "\x1f"
 
@@ -81,6 +87,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             line_color="red",
             line_dash="dash",
         )
+        figure.update_xaxes(rangemode="tozero")
 
         figure.update_layout(
             margin=dict(t=0, b=0, l=0, r=0),
@@ -97,24 +104,25 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure
 
-    @state.change(
-        selected_set_key,
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "dark_mode",
-        "selected_surface",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def on_cell_change(**kwargs):
+    def on_cell_change():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         update_fn = getattr(ctrl, update_fn_name, None)
         if update_fn is not None:
             update_fn(create_line())
+
+    slot_router(
+        server,
+        "axial_plot",
+        [
+            "selected_assembly_ij",
+            "selected_layer",
+            "selected_i",
+            "selected_j",
+            "dark_mode",
+            "selected_surface",
+        ],
+    ).add(view_id, on_cell_change, [selected_set_key, f"grid_view_{view_id}", f"locked_{view_id}"])
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; width: 100%;"

@@ -223,3 +223,57 @@ def encode_tokens(triples):
 def get_multi_selected_src(state: State, view_id: int | str) -> list[tuple[str, str, int | None]]:
     """(src_id, dataset, group) per selection; group is 1-based, None = all."""
     return decode_tokens(state[f"multi_selected_{view_id}"])
+
+
+ACTIVE_STATE_EVENT = "on_vera_out_active_state_index_changed"
+
+
+class SlotRouter:
+    """One state listener per view module, routing each change to the slots it affects."""
+
+    def __init__(self, state: State, ctrl, global_keys, on_active_state_change=True):
+        self._state = state
+        self._global_keys = frozenset(global_keys)
+        self._slots_by_key: dict[str, list] = {}
+        self._updates: dict = {}
+        if self._global_keys:
+            state.change(*self._global_keys)(self._on_change)
+        if on_active_state_change:
+            ctrl.add(ACTIVE_STATE_EVENT)(self._update_all)
+
+    def add(self, view_id, update, slot_keys=()):
+        """Register `update()` for view_id, run on global keys and on `slot_keys`."""
+        self._updates[view_id] = update
+        new_keys = [key for key in slot_keys if key not in self._slots_by_key]
+        for key in slot_keys:
+            self._slots_by_key.setdefault(key, []).append(view_id)
+        if new_keys:
+            self._state.change(*new_keys)(self._on_change)
+
+    def _update_all(self, **_):
+        for update in list(self._updates.values()):
+            update()
+
+    def _on_change(self, **_):
+        modified = set(self._state.modified_keys)
+        if modified & self._global_keys:
+            self._update_all()
+            return
+        view_ids = {
+            vid for key in modified & self._slots_by_key.keys() for vid in self._slots_by_key[key]
+        }
+        for view_id in view_ids:
+            self._updates[view_id]()
+
+
+_routers: dict[tuple[int, str], SlotRouter] = {}
+
+
+def slot_router(server, name: str, global_keys, on_active_state_change=True) -> SlotRouter:
+    """The router for `name` on this server, created on first use."""
+    key = (id(server.state), name)
+    if key not in _routers:
+        _routers[key] = SlotRouter(
+            server.state, server.controller, global_keys, on_active_state_change
+        )
+    return _routers[key]

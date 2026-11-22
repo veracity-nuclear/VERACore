@@ -12,7 +12,7 @@ from vera_core.data.dtypes import VeraDim, VeraDtype, point_indices
 from vera_core.data.model import VeraDataSource, VeraOutState
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import decode_tokens, get_safe_idxs, is_non_active_view
+from ..helpers import decode_tokens, get_safe_idxs, is_non_active_view, slot_router
 from .selection import point_label, ui_selection
 
 SEP = "\x1f"
@@ -231,32 +231,43 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure
 
-    @state.change("src_tree_meta")
-    def update_time_axes_options(**kwargs):
+    def update_time_axes_options():
         series_cache.clear()
         state[time_axes_options_key] = registry.shared_time_axes()
 
-    @state.change(
-        selected_set_key,
-        "max_time",
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "selected_surface",
-        time_axis_key,
-        log_scale_key,
-        "dark_mode",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def on_cell_change(**kwargs):
+    def on_cell_change():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         update_fn = getattr(ctrl, update_fn_name, None)
         if update_fn is not None:
             update_fn(create_line())
+
+    slot_router(server, "time_plot_axes", ["src_tree_meta"], on_active_state_change=False).add(
+        view_id, update_time_axes_options
+    )
+    slot_router(
+        server,
+        "time_plot",
+        [
+            "max_time",
+            "selected_assembly_ij",
+            "selected_layer",
+            "selected_i",
+            "selected_j",
+            "selected_surface",
+            "dark_mode",
+        ],
+    ).add(
+        view_id,
+        on_cell_change,
+        [
+            selected_set_key,
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+            time_axis_key,
+            log_scale_key,
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; width: 100%; display: flex; flex-direction: column;"

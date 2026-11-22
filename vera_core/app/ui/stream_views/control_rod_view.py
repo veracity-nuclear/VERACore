@@ -26,7 +26,7 @@ from vera_core.widgets import vera
 
 from ..color_presets import rgb_points
 from ..features import StreamMenu
-from ..helpers import get_thresholds, get_time, is_non_active_view
+from ..helpers import get_thresholds, get_time, is_non_active_view, slot_router
 from ..views import empty
 from ..views.volume_view import bg_for_theme, load_volume, pin_volume, schedule_fit
 
@@ -141,7 +141,7 @@ def _overlay_button(icon, **kwargs):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
 
@@ -307,7 +307,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         if is_shown():
             render()
 
-    @state.change("src_tree_meta")
     def update_availability(**kwargs):
         # A shown card keeps its option: on session load a stream source is
         # pending (not yet in the registry) until its first state arrives.
@@ -318,11 +317,21 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         if is_shown() and src_id not in registry and src_id not in StreamMenu.streams:
             state[view_key] = empty.option_for(view_id)
 
-    state.change(view_key, f"locked_{view_id}", src_key, array_key, "thresholds")(update_scene)
-    ctrl.add("on_vera_out_active_state_index_changed")(update_scene)
-    state.change(color_key, "color_preset")(update_color)
-    state.change(opacity_key)(update_opacity)
-    state.change("dark_mode")(update_background)
+    slot_router(server, "control_rod_scene", ["thresholds"]).add(
+        view_id, update_scene, [view_key, f"locked_{view_id}", src_key, array_key]
+    )
+    slot_router(server, "control_rod_color", ["color_preset"], on_active_state_change=False).add(
+        view_id, update_color, [color_key]
+    )
+    slot_router(server, "control_rod_opacity", [], on_active_state_change=False).add(
+        view_id, update_opacity, [opacity_key]
+    )
+    slot_router(server, "control_rod_theme", ["dark_mode"], on_active_state_change=False).add(
+        view_id, update_background
+    )
+    slot_router(
+        server, "control_rod_availability", ["src_tree_meta"], on_active_state_change=False
+    ).add(view_id, update_availability)
 
     update_color()
     update_opacity()

@@ -9,7 +9,7 @@ from vera_core.data.registry import VeraDataRegistry
 # from vera_core.data.renders import AssemblySurfaceView, Selection
 from vera_core.widgets import vera
 
-from ..helpers import get_safe_idxs, is_non_active_view, pick_group, set_info
+from ..helpers import get_safe_idxs, is_non_active_view, pick_group, set_info, slot_router
 from . import MAX_VIS_GROUPS
 from .save_image import register_photo_state
 
@@ -28,7 +28,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -52,17 +52,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
     # saved_sel: Selection | None = None
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        selected_group_key,
-        "selected_assembly_ij",
-        "selected_layer",
-        f"grid_view_{view_id}",
-        lock_flag,
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_assembly_surface_view(**kwargs):
+    def update_assembly_surface_view():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -103,6 +93,18 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         # saved_sel = sel
         state[n_groups_key] = len(serialized_data)
         set_info(view_id, state, registry)
+
+    slot_router(server, "assembly_surface_view", ["selected_assembly_ij", "selected_layer"]).add(
+        view_id,
+        update_assembly_surface_view,
+        [
+            selected_array_key,
+            selected_src_key,
+            selected_group_key,
+            f"grid_view_{view_id}",
+            lock_flag,
+        ],
+    )
 
     def on_surface_click(i, j, surface):
         """Committed click: set the selected pin and the global surface."""

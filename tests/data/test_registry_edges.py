@@ -164,7 +164,7 @@ def test_time_axis_value_with_missing_sample_falls_back_to_index():
     del src.states[1].source.arrays["exposure"]
     reg = VeraDataRegistry()
     reg.add_src(VeraDataSource(core=src.core, states=src.states, provenance="x"), "a")
-    assert reg.time_axis_value("exposure", 1) == 1.0
+    assert reg.time_axis_value("exposure", 1) is None
 
 
 # ---------------------------------------------------------------- defaults

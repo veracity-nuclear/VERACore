@@ -61,7 +61,7 @@ def test_empty_registry(reg):
 
 
 def test_time_axis_value_on_empty_registry(reg):
-    assert reg.time_axis_value("exposure", 3) == 3.0
+    assert reg.time_axis_value("exposure", 3) is None
 
 
 def test_shared_time_axes_on_empty_registry_is_empty_list(reg):
@@ -148,10 +148,13 @@ def test_time_axis_value_reads_longest_source(two):
     assert two.time_axis_value("exposure", 4) == 40.0
 
 
-def test_time_axis_value_falls_back_to_index(two):
+def test_time_axis_value_clamps_past_the_last_state(two):
     assert two.time_axis_value("state_count", 2) == 2.0
-    assert two.time_axis_value("exposure", 99) == 99.0
-    assert two.time_axis_value("missing_axis", 1) == 1.0
+    assert two.time_axis_value("exposure", 99) == two.time_axis_value("exposure", 4)
+
+
+def test_time_axis_value_of_missing_axis_is_none(two):
+    assert two.time_axis_value("missing_axis", 1) is None
 
 
 # ---------------------------------------------------------------- axial index mapping

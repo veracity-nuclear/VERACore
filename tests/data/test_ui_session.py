@@ -43,6 +43,8 @@ def view_state(vid, **overrides):
         "crop_x": [0.0, 1.0],
         "crop_y": [0.0, 1.0],
         "crop_z": [0.0, 1.0],
+        "selected_time_axis": "state_count",
+        "time_axes": ["state_count"],
     } | overrides
     return {f"{k}_{vid}": v for k, v in keys.items()}
 

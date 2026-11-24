@@ -608,6 +608,7 @@ class VeraDataset(np.ndarray):
             pin_idxs=pin_idxs,
             axial_idx=selected.get(VeraDim.AXIAL),
             assembly_id=selected.get(VeraDim.ASSEMBLY),
+            radial_mode_idx=selected.get(VeraDim.RADIAL_NODES),
         )
         selection = self[slice_]
         if not isinstance(selection, VeraDataset):
@@ -629,6 +630,7 @@ class VeraDataset(np.ndarray):
         pin: tuple[int, int] | None = None,
         axial: int | None = None,
         assembly: int | None = None,
+        radial_node: int | None = None,
     ) -> list["VeraDataset"]:
         """
         Select, reorder, and split a dataset using semantic dimensions.
@@ -736,6 +738,7 @@ class VeraDataset(np.ndarray):
             VeraDim.NODE: node,
             VeraDim.AXIAL: axial,
             VeraDim.ASSEMBLY: assembly,
+            VeraDim.RADIAL_NODES: radial_node,
         }
 
         if pin is not None:
@@ -849,7 +852,7 @@ def build_core_dtypes(
     ndet: int | None = None,
     ndax: int | None = None,
     continous_det: int | None = None,
-    radial_modes: int | None = None,
+    radial_nodes: int | None = None,
 ) -> dict[tuple[int, ...], VeraDtype]:
     """Creates and returns a dict mapping dataset shapes to dataset identifier (enums)"""
     shape_to_dtype = {}
@@ -892,9 +895,9 @@ def build_core_dtypes(
             shape_to_dtype |= {
                 (n_groups, npiny, npinx, nax, nass): VeraDtype.PIN_ENERGY,
             }
-        if radial_modes:
+        if radial_nodes:
             shape_to_dtype |= {
-                (radial_modes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_NODES
+                (radial_nodes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_NODES
             }
     if comp_nax and comp_nass and (comp_nax != nax or comp_nass != nass):
         shape_to_dtype |= {

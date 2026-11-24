@@ -4,14 +4,13 @@ from pathlib import Path
 
 import numpy as np
 from trame.app.asynchronous import StateQueue
-from trame.app.dev import remove_change_listeners
 from trame_server.core import Server
 
+from vera_core.app.plugins import check_unique_names, discover_view_modules
 from vera_core.data.analysis.color import finite_range, union_range
 from vera_core.data.dtypes import LATERAL_SURFACES, VeraDataset, VeraDtype
 from vera_core.data.model import VeraDataSource, nan_out_non_fuel
 from vera_core.data.readers.h5 import open_vera_file_data_source
-from vera_core.data.readers.rom_reciever import generate_stream_identifier
 from vera_core.data.registry import VeraDataRegistry
 
 from .color_ranges_cache import StateRangeCache
@@ -65,7 +64,7 @@ NUM_VIEW_SLOTS = 40
 NO_DATASET_LABEL = "No dataset"
 NO_SELECTION_LABEL = "Select datasets"
 
-VIEW_MODULES = [
+BASE_VIEW_MODULES = [
     empty,
     core_view,
     assembly_view,
@@ -81,26 +80,6 @@ VIEW_MODULES = [
     histogram_view,
     cips_view,
 ]
-try:
-    from .stream_views import (
-        activity_tracker,
-        control_rod_view,
-        experimental_manager,
-        flux_spectrum_view,
-        pin_radial_temp,
-    )
-
-    VIEW_MODULES.extend(
-        [
-            activity_tracker,
-            control_rod_view,
-            flux_spectrum_view,
-            experimental_manager,
-            pin_radial_temp,
-        ]
-    )
-except ImportError:
-    pass
 
 # Default card arrangement applied when the first source is activated:
 # (view module, x, y, w, h).
@@ -181,6 +160,8 @@ def initialize(
 ):
     state, ctrl = server.state, server.controller
     state.trame__title = "VERACore"
+    view_modules = [*BASE_VIEW_MODULES, *discover_view_modules()]
+    check_unique_names(view_modules)
 
     all_view_ids = [f"{v + 1}" for v in range(NUM_VIEW_SLOTS)]
     available_view_ids = list(all_view_ids)
@@ -377,7 +358,7 @@ def initialize(
         }
         for g in range(MAX_VIS_GROUPS):
             state[f"color_range_{view_id}_{g}"] = (0.0, 1.0)
-        for module in VIEW_MODULES:
+        for module in view_modules:
             module.initialize(server, registry, view_id)
 
     def _register_view_watchers(view_id):
@@ -564,17 +545,7 @@ def initialize(
             return
         nonlocal activation_done
         registry.remove_src(src_id)
-        stream_id = src_id if state.ports_opened.pop(src_id, None) is not None else None
-        stream = StreamMenu.streams.pop(src_id, None)
-        if stream is not None:
-            stream.close()
-        StreamMenu.set_states_received(state, src_id, None)
-        if stream_id is not None:
-            stream_full_id = generate_stream_identifier(stream_id)
-            state_count_key = f"{stream_full_id}_state_count"
-            state[stream_full_id] = None
-            state[state_count_key] = None
-            remove_change_listeners(server, stream_full_id, state_count_key)
+        StreamMenu.forget_stream(server, state, src_id)
         state.recipes = [r for r in state.recipes if src_id not in recipe_sources(r)]
 
         fallback_id = registry.default_src_id
@@ -592,8 +563,6 @@ def initialize(
             else:
                 select_dataset(view_id, fallback_id, array_name)
         with state:
-            if stream_id is not None:
-                state.dirty("ports_opened")
             if not registry.has_src():
                 state.has_data = False
                 state.grid_layout = []
@@ -690,13 +659,22 @@ def initialize(
             DatasetPicker.refresh_src_tree(state, registry)
             state.grid_layout = [dict(v.layout) for v in session.views if v.layout]
 
+            missing = []
             for view in session.views:
                 vid = view.view_id
                 for field in SESSION_VIEW_FIELDS:
                     state[f"{field}_{vid}"] = _copy_value(getattr(view, field))
                 state[f"camera_{vid}"] = view.camera
                 state.dirty(f"camera_{vid}")
-                state[f"grid_view_{vid}"] = view.option
+                installed = {o["name"]: o for o in (m.option_for(vid) for m in view_modules)}
+                option = installed.get(view.option.get("name"))
+                if option is None:
+                    missing.append(view.option.get("label") or view.option.get("name", "?"))
+                    option = empty.option_for(vid)
+                state[f"grid_view_{vid}"] = option
+            if missing:
+                note = "Views not installed: " + ", ".join(missing)
+                state.file_error = f"{state.file_error}; {note}" if errors else note
 
             state.max_time = registry.max_state
             for key, value in session.globals.items():

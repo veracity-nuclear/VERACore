@@ -230,7 +230,7 @@ class RomStream:
         self.error: Exception | None = None
 
         self._stop_signal = threading.Event()
-        self._request_port = request_port
+        self.request_port = request_port
 
         config = None
         if config_path is not None:
@@ -261,7 +261,7 @@ class RomStream:
         sock = ctx.socket(zmq.REQ)
 
         if port is None:
-            port = self._request_port
+            port = self.request_port
 
         sock.setsockopt(zmq.LINGER, 0)
         sock.connect(f"tcp://{self.host}:{port}")
@@ -409,7 +409,7 @@ def _receive_states(
     has_received_state = False
     idx = 0
 
-    router_mode = stream._request_port is None and not pub_mode
+    router_mode = stream.request_port is None and not pub_mode
 
     if router_mode:
         socket.send(b"READY")
@@ -545,8 +545,8 @@ def _receive_states(
 def _data_receiver(stream: RomStream, config=None):
     context = zmq.Context()
 
-    pub_mode = config is not None and stream._request_port is None
-    router_mode = config is None and stream._request_port is None
+    pub_mode = config is not None and stream.request_port is None
+    router_mode = config is None and stream.request_port is None
 
     if router_mode:
         socket = context.socket(zmq.DEALER)
@@ -564,8 +564,8 @@ def _data_receiver(stream: RomStream, config=None):
             socket.send(b"HELLO")
 
         if config is not None:
-            if stream._request_port is not None:
-                core_config = stream.get_core_config(stream._request_port)
+            if stream.request_port is not None:
+                core_config = stream.get_core_config(stream.request_port)
             else:
                 core_config = None
 

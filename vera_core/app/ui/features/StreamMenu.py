@@ -1,10 +1,11 @@
 from pathlib import Path
 
 from trame.app.asynchronous import StateQueue
+from trame.app.dev import remove_change_listeners
 from trame.widgets import html, vuetify
 from trame_server.core import Controller, State
 
-from vera_core.data.readers.rom_reciever import RomStream, StreamWindow
+from vera_core.data.readers.rom_reciever import RomStream, StreamWindow, generate_stream_identifier
 from vera_core.data.registry import VeraDataRegistry
 
 from .DatasetPicker import refresh_src_tree
@@ -60,6 +61,27 @@ def set_states_received(state: State, stream_source_name: str, count: int | None
     else:
         received[stream_source_name] = count
     state.stream_states_received = received
+
+
+def get_stream(src_id: str) -> RomStream | None:
+    """Live stream behind a source id, or None."""
+    return streams.get(src_id)
+
+
+def forget_stream(server, state: State, src_id: str) -> None:
+    """Close the stream behind src_id, if any, and drop its state and listeners."""
+    stream = streams.pop(src_id, None)
+    if stream is not None:
+        stream.close()
+    set_states_received(state, src_id, None)
+    if state.ports_opened.pop(src_id, None) is None:
+        return
+    stream_full_id = generate_stream_identifier(src_id)
+    count_key = f"{stream_full_id}_state_count"
+    state[stream_full_id] = None
+    state[count_key] = None
+    remove_change_listeners(server, stream_full_id, count_key)
+    state.dirty("ports_opened")
 
 
 def register_stream_menu_state_ctrl(
@@ -170,6 +192,8 @@ def register_stream_menu_state_ctrl(
             state.stream_error = state[error_key]
             state.stream_connecting = False
             streams.pop(stream_source_name, None)
+            state.ports_opened.pop(stream_source_name, None)
+            state.dirty("ports_opened")
 
         return (
             _on_stream_data_ready,
@@ -247,6 +271,7 @@ def register_stream_menu_state_ctrl(
             "request_port": request_port,
             "config_file": config_path,
         }
+        state.dirty("ports_opened")
 
         state.stream_connecting = True
         state.stream_error = ""

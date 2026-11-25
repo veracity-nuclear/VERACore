@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import dataclass
 
 import numpy as np
 import vtk.util.numpy_support as np_s
@@ -179,6 +180,8 @@ def _build_view(server, view_id, state):
         "fitted": False,
         "fit_task_running": False,
         "pending_camera": None,
+        # (preset, lo, hi) last written to color_fn.
+        "applied_color": None,
         "view_update": lambda: None,
         "reset_camera": lambda: None,
     }
@@ -308,12 +311,132 @@ def _update_crop(server, view_id):
     ctx["view_update"]()
 
 
+# Hex cores arrive in doubled coordinates: each assembly sits on the map cell at
+# its center, with empty cells between neighbors. Shaped assemblies are drawn
+# as prisms around those centers, matching the core view.
+SHAPED = ("hexagon", "cylinder")
+# Lateral voxels per map cell for shaped assemblies. Memory grows with its square.
+SHAPE_SUBDIVISIONS = 8
+# The circle inscribed in the hexagon, as a fraction of the hexagon's half-width.
+INSCRIBED = np.sqrt(3) / 2
+
+
+def _lattice_pitch(filled: np.ndarray) -> tuple[int, int]:
+    """(row, column) pitch in cells: the smallest gap between assemblies in one
+    column, and between used columns."""
+    row_gaps = [np.diff(np.flatnonzero(col)) for col in filled.T]
+    py = min((int(g.min()) for g in row_gaps if g.size), default=2)
+    used = np.flatnonzero(filled.any(axis=0))
+    px = int(np.diff(used).min()) if used.size > 1 else 1
+    return py, px
+
+
+@dataclass(frozen=True)
+class VolumeGrid:
+    """Where map cells land in pin_volume's voxels.
+
+    per_cell: voxels per map cell, (rows, cols); the pin lattice when square.
+    pad: map cells added before row 0 and column 0 so edge shapes fit.
+    shape: "hexagon" or "cylinder", or None for the square layout.
+    half: (half-height b in rows, half-width a in columns) of a shaped slot.
+        Flat-top hexagons of this size touch their neighbors; a cylinder is
+        the ellipse inscribed in the hexagon.
+    """
+
+    per_cell: tuple[int, int]
+    pad: tuple[float, float] = (0.0, 0.0)
+    shape: str | None = None
+    half: tuple[float, float] = (0.5, 0.5)
+
+    def voxel(self, row: float, col: float) -> tuple[float, float]:
+        """Voxel index of the center of map cell (row, col)."""
+        return tuple(
+            (cell + 0.5 + pad) * n - 0.5
+            for cell, pad, n in zip((row, col), self.pad, self.per_cell, strict=True)
+        )
+
+
+def _filled(reduced_core_map) -> np.ndarray:
+    return np.nan_to_num(reduced_core_map) > 0
+
+
+def volume_grid(array, core) -> VolumeGrid:
+    """The voxel layout pin_volume uses for this dataset."""
+    shape = core.get_assembly_shape(dataset=array)
+    # Shapes apply to one value per assembly; pin lattices keep the square layout.
+    if shape not in SHAPED or array.shape[:2] != (1, 1):
+        return VolumeGrid(per_cell=tuple(array.shape[:2]))
+    py, px = _lattice_pitch(_filled(core.get_map(array)))
+    b, a = py / 2, 2 / 3 * px
+    return VolumeGrid(
+        per_cell=(SHAPE_SUBDIVISIONS, SHAPE_SUBDIVISIONS),
+        pad=(max(0.0, b - 0.5), max(0.0, a - 0.5)),
+        shape=shape,
+        half=(b, a),
+    )
+
+
+def _shape_owners(filled: np.ndarray, grid: VolumeGrid) -> np.ndarray:
+    """Flat map index of the assembly owning each lateral voxel, -1 outside all."""
+    k = grid.per_cell[0]
+    b, a = grid.half
+    pad_y, pad_x = grid.pad
+    n_rows, n_cols = filled.shape
+    ys = (np.arange(int(np.ceil((n_rows + 2 * pad_y) * k))) + 0.5) / k - pad_y
+    xs = (np.arange(int(np.ceil((n_cols + 2 * pad_x) * k))) + 0.5) / k - pad_x
+    owners = np.full((len(ys), len(xs)), -1)
+    for j, i in np.argwhere(filled):
+        v = np.abs(ys - (j + 0.5)) / b
+        u = np.abs(xs - (i + 0.5)) / a
+        rows = np.flatnonzero(v <= 1)
+        cols = np.flatnonzero(u <= 1)
+        v, u = v[rows, None], u[None, cols]
+        if grid.shape == "cylinder":
+            inside = (u / INSCRIBED) ** 2 + v**2 <= 1
+        else:
+            inside = u + v / 2 <= 1
+        block = owners[np.ix_(rows, cols)]
+        block[inside] = j * n_cols + i
+        owners[np.ix_(rows, cols)] = block
+    return owners
+
+
+def _shaped_layout(array, reduced_core_map, grid: VolumeGrid) -> np.ndarray:
+    """(rows, cols, axial) voxels with each assembly's column cut to shape."""
+    filled = _filled(reduced_core_map)
+    columns = np.zeros((filled.size, array.shape[2]), dtype=np.float32)
+    ids = reduced_core_map[filled].astype(int) - 1
+    columns[np.flatnonzero(filled)] = np.asarray(array)[0, 0][:, ids].T
+    owners = _shape_owners(filled, grid)
+    return np.where(owners[..., None] >= 0, columns[owners], 0).astype(np.float32)
+
+
 def pin_volume(array, core):
     axial_mesh = core.get_axial_mesh(dataset=array)
     if axial_mesh is None:
         return None
-    assembly_shape = array.shape[:2]
     reduced_core_map = core.get_map(array)
+    grid = volume_grid(array, core)
+    if grid.shape is not None:
+        volume_array = _shaped_layout(array, reduced_core_map, grid)
+        subdivisions = SHAPE_SUBDIVISIONS
+    else:
+        volume_array = _square_layout(array, reduced_core_map)
+        subdivisions = 1
+
+    volume_array = np.repeat(volume_array, core.get_axial_mesh_pixels(dataset=array), axis=2)
+    for axis in range(3):
+        if volume_array.shape[axis] < 2:
+            volume_array = np.repeat(volume_array, 2, axis=axis)
+    cm_per_axial_pixel = float(np.diff(axial_mesh).sum() / volume_array.shape[2])
+    row_pitch = core.pin_pitch / core.aspect_ratio / subdivisions
+    col_pitch = core.pin_pitch / subdivisions
+    return volume_array, (row_pitch, col_pitch, cm_per_axial_pixel)
+
+
+def _square_layout(array, reduced_core_map) -> np.ndarray:
+    """(rows, cols, axial) voxels with each assembly's pin lattice in its cell."""
+    assembly_shape = array.shape[:2]
     expanded_core_shape = (
         reduced_core_map.shape[0] * assembly_shape[0],
         reduced_core_map.shape[1] * assembly_shape[1],
@@ -333,14 +456,7 @@ def pin_volume(array, core):
         row_slice = slice(core_row * assembly_shape[0], (core_row + 1) * assembly_shape[0])
         col_slice = slice(core_col * assembly_shape[1], (core_col + 1) * assembly_shape[1])
         volume_array[row_slice, col_slice] = array[:, :, :, assembly_id]
-
-    volume_array = np.repeat(volume_array, core.get_axial_mesh_pixels(dataset=array), axis=2)
-    for axis in range(3):
-        if volume_array.shape[axis] < 2:
-            volume_array = np.repeat(volume_array, 2, axis=axis)
-    cm_per_axial_pixel = float(np.diff(axial_mesh).sum() / volume_array.shape[2])
-    row_pitch = core.pin_pitch / core.aspect_ratio
-    return volume_array, (row_pitch, core.pin_pitch, cm_per_axial_pixel)
+    return volume_array
 
 
 def load_volume(volume_data: vtkImageData, volume_array, spacing):
@@ -384,7 +500,23 @@ def _update_volume(server, registry: VeraDataRegistry, view_id):
         schedule_fit(ctx)
 
     _apply_crop(ctx, state, view_id)
+    # The state's range is already set, so this one render is final.
+    _apply_color(ctx, state, view_id)
     ctx["view_update"]()
+
+
+def _apply_color(ctx, state, view_id) -> bool:
+    """Write the card's color range into color_fn. False when already applied."""
+    lo, hi = state[f"color_range_{view_id}_0"]
+    applied = (state.color_preset, float(lo), float(hi))
+    if applied == ctx["applied_color"]:
+        return False
+    color_fn = ctx["color_fn"]
+    color_fn.RemoveAllPoints()
+    for t, r, g, b in rgb_points(state.color_preset):
+        color_fn.AddRGBPoint(lo + t * (hi - lo), r, g, b)
+    ctx["applied_color"] = applied
+    return True
 
 
 def _update_color(server, view_id):
@@ -392,11 +524,8 @@ def _update_color(server, view_id):
     ctx = _views.get(view_id)
     if ctx is None or not _is_active(state, view_id):
         return
-    lo, hi = state[f"color_range_{view_id}_0"]
-    color_fn = ctx["color_fn"]
-    color_fn.RemoveAllPoints()
-    for t, r, g, b in rgb_points(state.color_preset):
-        color_fn.AddRGBPoint(lo + t * (hi - lo), r, g, b)
+    if not _apply_color(ctx, state, view_id):
+        return
     ctx["ren_win"].Render()
     ctx["view_update"]()
 

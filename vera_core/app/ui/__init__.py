@@ -34,6 +34,7 @@ from .helpers import (
     get_thresholds,
     get_time,
     is_view_locked,
+    profiled,
     slot_router,
 )
 from .layout import build_layout
@@ -451,12 +452,13 @@ def initialize(
         """Fan the selected state index out to every view."""
         selected_time = int(selected_time)
         registry.change_all_active_state(selected_time)
-        ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time)
-        if state.color_all_states:
-            return  # the range already spans every state
-        for view_id in _slots_on_grid():
-            if not is_view_locked(state, view_id):
-                _recompute_card_range(view_id)
+        if not state.color_all_states:  # otherwise the range already spans every state
+            for view_id in _slots_on_grid():
+                if not is_view_locked(state, view_id):
+                    with profiled(f"color range view {view_id}"):
+                        _recompute_card_range(view_id)
+        with profiled(f"all views, state {selected_time}"):
+            ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time)
 
     @state.change("color_all_states")
     def color_all_states_changed(**kwargs):

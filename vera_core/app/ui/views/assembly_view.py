@@ -48,6 +48,8 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     info = f"label_info_{view_id}"
     decimals_key = f"assembly_decimals_{view_id}"
     state.setdefault(decimals_key, 2)
+    assembly_shape_key = f"assembly_view_shape_{view_id}"
+    state.setdefault(assembly_shape_key, "rectangular")
 
     msg_key, msg_show_key = register_photo_state(state, view_id, option["name"])
 
@@ -88,6 +90,8 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         for idx in range(MAX_VIS_GROUPS):
             state[assembly_keys[idx]] = images[idx] if idx < num_groups else []
         state[n_groups_key] = num_groups
+        dtype = vera_source.get_dataset_dtype(selected_array, state_idx=time)
+        state[assembly_shape_key] = vera_source.core.get_assembly_shape(dataset_type=dtype)
         set_info(view_id, state, registry)
 
     slot_router(
@@ -145,6 +149,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                                     dark=("dark_mode",),
                                     busy=("trame__busy",),
                                     decimals=(decimals_key, 2),
+                                    assembly_shape=(assembly_shape_key, "rectangular"),
                                 )
                             with html.Div(
                                 style=(

@@ -206,6 +206,23 @@ def _nearest_nonzero_ij(array, j, i):
     return int(nj), int(ni)
 
 
+ASSEMBLY_SHAPES = ("rectangular", "hexagon", "cylinder")
+DEFAULT_ASSEMBLY_SHAPE = "rectangular"
+
+
+def _read_assembly_shape(raw) -> str:
+    """The /CORE/assembly_shape string, or rectangular when absent or unknown."""
+    values = np.asarray(raw).ravel() if raw is not None else ()
+    if len(values) == 0:
+        return DEFAULT_ASSEMBLY_SHAPE
+    value = values[0]
+    shape = (value.decode() if isinstance(value, bytes) else str(value)).strip().lower()
+    if shape not in ASSEMBLY_SHAPES:
+        print(f"[Warning] unknown assembly_shape {shape!r}, using {DEFAULT_ASSEMBLY_SHAPE}")
+        return DEFAULT_ASSEMBLY_SHAPE
+    return shape
+
+
 FALLBACK_AXIAL_MESH = np.array([0, 20, 40, 60])
 DEFAULT_AXIAL_MESH_STEP = 10
 DEFAULT_PIN_PITCH = 1.26  # cm
@@ -271,6 +288,7 @@ class VeraOutCore(DatasetStore):
         self.radial_nodes = int(radial_nodes[0]) if radial_nodes is not None else None
         aspect_ratio = self.get("aspect_ratio")
         self.aspect_ratio = aspect_ratio[0] if aspect_ratio is not None else 1
+        self.assembly_shape = _read_assembly_shape(self.get("assembly_shape"))
         self.axial_mesh = self.get("axial_mesh")
         names = self.get("assembly_name_map")
         self.assembly_name_map = None if names is None else np.asarray(names).astype(str)
@@ -405,6 +423,7 @@ class VeraOutCore(DatasetStore):
             )
             return
         self.comp_core_map = np.nan_to_num(self.get("computational_core_map"), nan=0)
+        self.comp_assembly_shape = _read_assembly_shape(self.get("computational_assembly_shape"))
         self.comp_nass = int(np.count_nonzero(np.unique(self.comp_core_map)))
         self.comp_axial_mesh = comp_axial_mesh
         self.comp_nax = len(self.comp_axial_mesh) - 1
@@ -657,6 +676,20 @@ class VeraOutCore(DatasetStore):
             return self.axial_mesh_pixels
         else:
             raise RuntimeError(f"Could not find axial mesh means for dataset of type {str(dtype)}")
+
+    def get_assembly_shape(
+        self,
+        dataset: VeraDataset | None = None,
+        dataset_type: VeraDtype = VeraDtype.UNKNOWN,
+    ):
+        """get corresponding assembly shape for `dataset`"""
+        dtype = dataset.dataset_type if dataset is not None else dataset_type
+        if dtype.is_computational() and self.has_comp_core():
+            return self.comp_assembly_shape
+        elif dtype != VeraDtype.UNKNOWN:
+            return self.assembly_shape
+        else:
+            raise RuntimeError(f"Could not find assembly shape for dataset of type {str(dtype)}")
 
     def row_assembly_indices(self, assembly_idx, is_comp=False, is_detector=False) -> np.ndarray:
         """Get indices of all assemblies in the same row as this assembly"""

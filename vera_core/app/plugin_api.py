@@ -21,7 +21,7 @@ from .ui.helpers import get_safe_idxs, get_thresholds, get_time, is_non_active_v
 from .ui.views import empty
 from .ui.views.selection import point_label, ui_selection
 from .ui.views.time_plot import DATE_AXES, to_x
-from .ui.views.volume_view import bg_for_theme, load_volume, pin_volume, schedule_fit
+from .ui.views.volume_view import bg_for_theme, load_volume, pin_volume, schedule_fit, volume_grid
 
 __all__ = [
     "DATE_AXES",
@@ -41,4 +41,5 @@ __all__ = [
     "stream_src_ids",
     "to_x",
     "ui_selection",
+    "volume_grid",
 ]

@@ -1,4 +1,7 @@
 import functools
+import os
+import time
+from contextlib import contextmanager
 
 import numpy as np
 from trame_server.core import State
@@ -227,11 +230,30 @@ def get_multi_selected_src(state: State, view_id: int | str) -> list[tuple[str, 
 
 ACTIVE_STATE_EVENT = "on_vera_out_active_state_index_changed"
 
+# Set VERA_PROFILE_MS to log every view update slower than that many ms.
+_PROFILE_MS = float(os.getenv("VERA_PROFILE_MS", "-1"))
+
+
+@contextmanager
+def profiled(label: str):
+    """Log the block's duration when profiling is on and it is slow enough."""
+    if _PROFILE_MS < 0:
+        yield
+        return
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        ms = (time.perf_counter() - start) * 1e3
+        if ms >= _PROFILE_MS:
+            print(f"[profile] {ms:8.1f} ms  {label}", flush=True)
+
 
 class SlotRouter:
     """One state listener per view module, routing each change to the slots it affects."""
 
-    def __init__(self, state: State, ctrl, global_keys, on_active_state_change=True):
+    def __init__(self, state: State, ctrl, global_keys, on_active_state_change=True, name=""):
+        self._name = name
         self._state = state
         self._global_keys = frozenset(global_keys)
         self._slots_by_key: dict[str, list] = {}
@@ -250,9 +272,13 @@ class SlotRouter:
         if new_keys:
             self._state.change(*new_keys)(self._on_change)
 
+    def _run(self, view_id):
+        with profiled(f"{self._name} view {view_id}"):
+            self._updates[view_id]()
+
     def _update_all(self, **_):
-        for update in list(self._updates.values()):
-            update()
+        for view_id in list(self._updates):
+            self._run(view_id)
 
     def _on_change(self, **_):
         modified = set(self._state.modified_keys)
@@ -263,7 +289,7 @@ class SlotRouter:
             vid for key in modified & self._slots_by_key.keys() for vid in self._slots_by_key[key]
         }
         for view_id in view_ids:
-            self._updates[view_id]()
+            self._run(view_id)
 
 
 _routers: dict[tuple[int, str], SlotRouter] = {}
@@ -274,6 +300,6 @@ def slot_router(server, name: str, global_keys, on_active_state_change=True) -> 
     key = (id(server.state), name)
     if key not in _routers:
         _routers[key] = SlotRouter(
-            server.state, server.controller, global_keys, on_active_state_change
+            server.state, server.controller, global_keys, on_active_state_change, name
         )
     return _routers[key]

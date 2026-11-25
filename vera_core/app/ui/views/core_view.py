@@ -50,6 +50,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     core_cols_key = f"core_cols_{view_id}"
     assembly_size_key = f"assembly_size_{view_id}"
     names_key = f"core_view_names_{view_id}"
+    assembly_shape_key = f"assembly_shape_{view_id}"
 
     show_labels_key = f"assembly_show_labels_{view_id}"
     state.setdefault(show_labels_key, False)
@@ -71,6 +72,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state.setdefault(core_cols_key, 1)
     state.setdefault(assembly_size_key, 1)
     state.setdefault(names_key, [])
+    state.setdefault(assembly_shape_key, "rectangular")
 
     saved_sel: Selection | None = None
 
@@ -122,6 +124,9 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[y_label_key] = core_slice.y_labels
         state[core_cols_key] = core_slice.max_columns
         state[names_key] = vera_source.core.assembly_names(core_slice.dtype)
+        state[assembly_shape_key] = vera_source.core.get_assembly_shape(
+            dataset_type=core_slice.dtype
+        )
         set_info(view_id, state, registry)
 
     slot_router(
@@ -187,6 +192,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                                     show_labels=(show_labels_key, False),
                                     decimals=(decimals_key, 2),
                                     cell_names=(names_key, []),
+                                    assembly_shape=(assembly_shape_key, "rectangular"),
                                 )
                             with html.Div(
                                 style=(

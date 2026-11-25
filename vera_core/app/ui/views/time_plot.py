@@ -27,6 +27,19 @@ AXIS_LABELS = {
     "exposure_efpd": "EFPD",
 }
 OVERLAY_BTN_STYLE = "min-width: 34px; padding: 0 4px;"
+X_LABEL_OVERHANG_PX = 30
+
+# Global state the figure depends on
+PLOT_INPUT_KEYS = (
+    "dark_mode",
+    "selected_time",
+    "selected_assembly_ij",
+    "selected_i",
+    "selected_j",
+    "selected_layer",
+    "selected_surface",
+    "grid_rebuild_key",
+)
 
 
 def _axis_label_js(expr):
@@ -206,10 +219,11 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         figure.add_vline(x=x_val, line=dict(color="red", dash="dash"))
 
         figure.update_layout(
-            margin=dict(t=22, b=0, l=0, r=0),
+            margin=dict(t=22, b=0, l=0, r=X_LABEL_OVERHANG_PX),
             template="plotly_dark" if state["dark_mode"] else "plotly",
             hovermode="x unified",
             xaxis=dict(
+                automargin="height",
                 type="date" if is_date else "linear",
                 tickformat="%H:%M:%S" if is_date else None,
                 hoverformat="%H:%M:%S.%L" if is_date else None,
@@ -231,16 +245,43 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure
 
+    input_keys = (
+        *PLOT_INPUT_KEYS,
+        selected_set_key,
+        time_axis_key,
+        log_scale_key,
+        f"locked_{view_id}",
+    )
+    last_drawn = None
+
+    def plot_inputs():
+        """Everything create_line reads. Equal inputs draw an equal figure."""
+        sources = tuple(
+            (src_id, id(src), src.first_state_number, len(src.states))
+            for src_id in registry.src_ids()
+            if (src := registry.get(src_id)) is not None
+        )
+        return sources, json.dumps([state[k] for k in input_keys], sort_keys=True, default=str)
+
     def update_time_axes_options():
+        nonlocal last_drawn
         series_cache.clear()
+        last_drawn = None
         state[time_axes_options_key] = registry.shared_time_axes()
 
     def on_cell_change():
+        nonlocal last_drawn
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
+            last_drawn = None  # redraw in full when the card is shown again
             return
         update_fn = getattr(ctrl, update_fn_name, None)
-        if update_fn is not None:
-            update_fn(create_line())
+        if update_fn is None:
+            return
+        inputs = plot_inputs()
+        if inputs == last_drawn:
+            return
+        update_fn(create_line())
+        last_drawn = inputs
 
     slot_router(server, "time_plot_axes", ["src_tree_meta"], on_active_state_change=False).add(
         view_id, update_time_axes_options

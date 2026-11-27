@@ -95,7 +95,7 @@ def test_recipes_depending_on_stream_sources_are_dropped(session):
 
 
 def test_globals_include_only_session_keys_present(session):
-    assert session.globals == {"selected_time": 0, "dark_mode": False}
+    assert session.globals == {"selected_time": 0, "dark_mode": False, "frozen" : False}
 
 
 def test_view_layout_matches_grid_entry_or_none(session):

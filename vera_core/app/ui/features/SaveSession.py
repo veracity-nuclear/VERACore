@@ -22,7 +22,9 @@ def register_session_menu_state_ctrl(
     state.setdefault("session_saved_path", "")
 
     @ctrl.set("save_session")
-    async def save_session() -> None:
+    async def save_session(frozen: bool = False) -> None:
+        """Save the session; a frozen one opens as a fixed template."""
+        frozen = bool(frozen)
         state.session_error = ""
         state.session_saved_path = ""
         try:
@@ -32,9 +34,9 @@ def register_session_menu_state_ctrl(
                 "--filter",
                 "json",
                 "--prompt",
-                "Save Session",
+                "Save Frozen Template" if frozen else "Save Session",
                 "--name",
-                "session.json",
+                "session_frozen.json" if frozen else "session.json",
             )
         except Exception as e:
             state.session_error = f"Could not open save dialog: {e}"
@@ -45,7 +47,7 @@ def register_session_menu_state_ctrl(
             path += ".json"
         try:
             ctrl.snapshot_volume_cameras()
-            write_session(state, registry, all_view_ids, path)
+            write_session(state, registry, all_view_ids, path, frozen=frozen)
             state.session_saved_path = path
             state.show_session_dialog = False
         except Exception as e:
@@ -57,13 +59,18 @@ def register_session_menu_state_ctrl(
 def build_session_menu_dialog(ctrl: Controller) -> None:
     if not session_menu_state_initialized:
         raise RuntimeError("register_session_menu_state_ctrl() must be called first")
-    with vuetify.VDialog(v_model=("show_session_dialog",), max_width=480, persistent=True):
+    with vuetify.VDialog(v_model=("show_session_dialog",), max_width=640, persistent=True):
         with vuetify.VCard():
             vuetify.VCardTitle("Save Session", classes="text-subtitle-1")
             vuetify.VDivider()
             with vuetify.VCardText(classes="pt-4"):
                 html.Div(
                     "Save the current layout, selections, and loaded files to a JSON file.",
+                    classes="text-caption text--secondary mb-1",
+                )
+                html.Div(
+                    "A frozen template opens with datasets, views and layout fixed;"
+                    " time, axial, cell selection, cameras and colors still work.",
                     classes="text-caption text--secondary mb-3",
                 )
                 vuetify.VAlert(
@@ -84,9 +91,12 @@ def build_session_menu_dialog(ctrl: Controller) -> None:
                 )
             vuetify.VDivider()
             with vuetify.VCardActions(classes="px-4 pb-4"):
-                with vuetify.VBtn(color="primary", click=ctrl.save_session):
+                with vuetify.VBtn(color="primary", click=(ctrl.save_session, "[false]")):
                     vuetify.VIcon("mdi-content-save", left=True)
                     html.Span("Choose Location & Save")
+                with vuetify.VBtn(outlined=True, click=(ctrl.save_session, "[true]")):
+                    vuetify.VIcon("mdi-lock", left=True)
+                    html.Span("Save Frozen Template")
                 vuetify.VSpacer()
                 with vuetify.VBtn(text=True, click="show_session_dialog = false"):
                     html.Span("Close")

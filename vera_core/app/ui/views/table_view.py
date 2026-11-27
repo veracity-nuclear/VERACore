@@ -108,7 +108,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     table_options = {
         "headers": (headers_key, []),
         "items": (rows_key, []),
-        "classes": "mt-n2",
+        "classes": ("frozen ? '' : 'mt-n2'",),
         "disable_sort": True,
         "dense": True,
         "disable_pagination": True,

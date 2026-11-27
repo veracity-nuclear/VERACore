@@ -158,6 +158,7 @@ def initialize(
     registry: VeraDataRegistry,
     state_queue: StateQueue,
     layout_file: str | None = None,
+    frozen: bool = False,
 ):
     state, ctrl = server.state, server.controller
     state.trame__title = "VERACore"
@@ -326,6 +327,7 @@ def initialize(
         state.setdefault("recipes", [])
         state.setdefault("color_preset", "jet")
         state.setdefault("color_all_states", COLOR_ALL_STATES_DEFAULT)
+        state.setdefault("frozen", frozen)
 
     def _init_view_state(view_id):
         """Namespaced state for one card.
@@ -679,6 +681,7 @@ def initialize(
                 state.file_error = f"{state.file_error}; {note}" if errors else note
 
             state.max_time = registry.max_state
+            state.frozen = False  # a session freezes only if its globals say so
             for key, value in session.globals.items():
                 state[key] = value
             registry.change_all_active_state(session.globals.get("selected_time", 0))

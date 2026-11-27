@@ -18,12 +18,12 @@ from . import ui
 DATA_PATH_ENV_NAME = "VERA_CORE_DATA_PATH"
 
 
-def _reload(registry: VeraDataRegistry, state_queue: StateQueue):
+def _reload(registry: VeraDataRegistry, state_queue: StateQueue, layout_file: str, frozen: bool):
     server = get_server()
     if server is None:
         return
     dev.reload(ui)
-    ui.initialize(server, registry, state_queue)
+    ui.initialize(server, registry, state_queue, layout_file, frozen)
 
 
 def main(server: Server | None | str = None, **kwargs):
@@ -67,6 +67,7 @@ def main(server: Server | None | str = None, **kwargs):
         help="Override number of axial layers",
     )
     server.cli.add_argument("--layout", default=None)
+    server.cli.add_argument("--frozen", action="store_true", default=False)
     args, _ = server.cli.parse_known_args()
     data_file = args.data_file
     layout_file = args.layout
@@ -110,14 +111,20 @@ def main(server: Server | None | str = None, **kwargs):
         if not layout_path.is_file():
             raise FileNotFoundError(f"{layout_file} must be an existing path to a file")
 
-    f = partial(_reload, registry=registry, state_queue=state_queue)
+    f = partial(
+        _reload,
+        registry=registry,
+        state_queue=state_queue,
+        layout_file=layout_file,
+        frozen=args.frozen,
+    )
 
     # Make UI auto reload
     server.controller.on_server_reload.add(f)
 
     # Init application
     print("Initializing UI")
-    ui.initialize(server, registry, state_queue, layout_file)
+    ui.initialize(server, registry, state_queue, layout_file, args.frozen)
 
     @server.controller.add("on_server_ready")
     def start_stream(**kwargs):

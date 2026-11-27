@@ -19,6 +19,29 @@ from .features import (
 )
 
 MAX_TICKS = 60
+# Frozen mode (session global "frozen": true) presents a fixed template: controls
+# that change what is loaded or shown are hidden. Not access control.
+EDITABLE = "!frozen"
+GRID_MARGIN = 10
+GRID_ROW_HEIGHT = 30
+FROZEN_GRID_MARGIN = 4  # px between cards when frozen
+# Card height is rows * row_height + (rows - 1) * margin, so keep
+# row_height + margin constant: frozen cards keep their size and the
+# narrower gaps go to the views.
+FROZEN_ROW_HEIGHT = GRID_ROW_HEIGHT + GRID_MARGIN - FROZEN_GRID_MARGIN
+# Dataset name over the top-left of a frozen card's view; clicks pass through.
+FROZEN_LABEL_STYLE = "; ".join(
+    [
+        "position: absolute",
+        "top: 2px",
+        "left: 6px",
+        "max-width: calc(100% - 12px)",
+        "z-index: 2",
+        "opacity: 0.6",
+        "pointer-events: none",
+        "line-height: 1.2",
+    ]
+)
 
 FOOTER_LABEL = """
 (function (received) {
@@ -106,29 +129,31 @@ def build_toolbar(tb, ctrl: Controller, registry):
         classes="mt-0",
     )
 
-    with vuetify.VBtn(icon=True, click=ctrl.open_file_dialog):
-        vuetify.VIcon("mdi-folder-open")
+    # Buttons that change what is loaded; hidden when frozen.
+    with html.Div(v_if=(EDITABLE,), classes="d-flex align-center"):
+        with vuetify.VBtn(icon=True, click=ctrl.open_file_dialog):
+            vuetify.VIcon("mdi-folder-open")
 
-    with vuetify.VBtn(icon=True, click="show_session_dialog = true", disabled=("!has_data",)):
-        vuetify.VIcon("mdi-content-save")
+        with vuetify.VBtn(icon=True, click="show_session_dialog = true", disabled=("!has_data",)):
+            vuetify.VIcon("mdi-content-save")
 
-    with vuetify.VBtn(icon=True, click=ctrl.open_stream_dialog):
-        vuetify.VIcon("mdi-access-point")
+        with vuetify.VBtn(icon=True, click=ctrl.open_stream_dialog):
+            vuetify.VIcon("mdi-access-point")
 
-    with vuetify.VBtn(icon=True, click="show_derived_dialog = true", disabled=("!has_data",)):
-        vuetify.VIcon("mdi-calculator-variant")
+        with vuetify.VBtn(icon=True, click="show_derived_dialog = true", disabled=("!has_data",)):
+            vuetify.VIcon("mdi-calculator-variant")
 
-    # with vuetify.VBtn(icon=True, click="show_locate_dialog = true", disabled=("!has_data",)):   # add
-    #     vuetify.VIcon("mdi-crosshairs-gps")
+        # with vuetify.VBtn(icon=True, click="show_locate_dialog = true", disabled=("!has_data",)):   # add
+        #     vuetify.VIcon("mdi-crosshairs-gps")
 
-    with vuetify.VBtn(icon=True, click="show_threshold_dialog = true", disabled=("!has_data",)):
-        vuetify.VIcon("mdi-table-filter")
+        with vuetify.VBtn(icon=True, click="show_threshold_dialog = true", disabled=("!has_data",)):
+            vuetify.VIcon("mdi-table-filter")
 
-    with vuetify.VBtn(icon=True, click="show_diff_dialog = true", disabled=("!has_data",)):
-        vuetify.VIcon("mdi-delta")
+        with vuetify.VBtn(icon=True, click="show_diff_dialog = true", disabled=("!has_data",)):
+            vuetify.VIcon("mdi-delta")
 
-    with vuetify.VBtn(icon=True, click=ctrl.grid_add_view, disabled=("!has_data",)):
-        vuetify.VIcon("mdi-plus")
+        with vuetify.VBtn(icon=True, click=ctrl.grid_add_view, disabled=("!has_data",)):
+            vuetify.VIcon("mdi-plus")
 
 
 def build_grid_card(ctrl: Controller):
@@ -137,6 +162,8 @@ def build_grid_card(ctrl: Controller):
         key="item.i",
         v_bind="item",
         style="touch-action: none;",
+        is_draggable=(EDITABLE,),
+        is_resizable=(EDITABLE,),
         drag_ignore_from=".drag_ignore",
         resize_option=(AUTO_SCROLL,),
         drag_option=(AUTO_SCROLL,),
@@ -145,8 +172,11 @@ def build_grid_card(ctrl: Controller):
             style="height: 100%; display: flex; flex-direction: column;",
             key=("`card_${item.i}_${get(`grid_view_${item.i}`).name}`",),
         ):
-            with vuetify.VCardTitle(classes="py-1 px-1", style="flex: 0 0 auto;"):
-                with vuetify.VMenu(offset_y=True):
+            # Frozen cards have no title bar; the dataset name overlays the view.
+            with vuetify.VCardTitle(v_if=(EDITABLE,), classes="py-1 px-1", style="flex: 0 0 auto;"):
+                # When frozen the menu stays shut, so the view's icon and label
+                # still show but the view type cannot change.
+                with vuetify.VMenu(offset_y=True, disabled=("frozen",)):
                     with vuetify.Template(v_slot_activator="{ on, attrs }"):
                         with vuetify.VBtn(icon=True, small=True, v_bind="attrs", v_on="on"):
                             vuetify.VIcon(v_text="get(`grid_view_${item.i}`).icon")
@@ -170,7 +200,7 @@ def build_grid_card(ctrl: Controller):
 
                 with vuetify.Template(
                     v_if=(
-                        "get(`grid_view_${item.i}`).picker !== false && !get(`grid_view_${item.i}`).multi_picker",
+                        "!frozen && get(`grid_view_${item.i}`).picker !== false && !get(`grid_view_${item.i}`).multi_picker",
                     )
                 ):
                     DatasetPicker.build_dataset_picker(
@@ -183,7 +213,7 @@ def build_grid_card(ctrl: Controller):
                     )
                 with vuetify.Template(
                     v_if=(
-                        "get(`grid_view_${item.i}`).picker !== false && get(`grid_view_${item.i}`).multi_picker",
+                        "!frozen && get(`grid_view_${item.i}`).picker !== false && get(`grid_view_${item.i}`).multi_picker",
                     )
                 ):
                     DatasetPicker.build_dataset_multi_picker(
@@ -198,6 +228,7 @@ def build_grid_card(ctrl: Controller):
                 vuetify.VSpacer()
 
                 with vuetify.VBtn(
+                    v_if=(EDITABLE,),
                     icon=True,
                     x_small=True,
                     click=(ctrl.toggle_lock, "[item.i]"),
@@ -220,13 +251,14 @@ def build_grid_card(ctrl: Controller):
                 vuetify.VSpacer()
 
                 with vuetify.VBtn(
+                    v_if=(EDITABLE,),
                     icon=True,
                     x_small=True,
                     click=(ctrl.grid_remove_view, "[item.i]"),
                 ):
                     vuetify.VIcon("mdi-delete-forever-outline", small=True)
 
-            vuetify.VDivider()
+            vuetify.VDivider(v_if=(EDITABLE,))
 
             style = "; ".join(
                 [
@@ -238,6 +270,21 @@ def build_grid_card(ctrl: Controller):
             )
             with vuetify.VCardText(style=style, classes="drag_ignore"):
                 client.ServerTemplate(name=("get(`grid_view_${item.i}`).name",))
+                # Frozen: "<view type> · <dataset>" over the view's top-left.
+                with html.Div(
+                    v_if=("frozen",),
+                    classes="text-caption text-truncate",
+                    style=FROZEN_LABEL_STYLE,
+                ):
+                    html.Span(
+                        "{{ get(`grid_view_${item.i}`).label }}",
+                        classes="font-weight-medium",
+                    )
+                    html.Span(
+                        " · {{ get(`grid_view_${item.i}`).multi_picker"
+                        " ? get(`multi_label_${item.i}`) : get(`selected_label_${item.i}`) }}",
+                        v_if=("get(`grid_view_${item.i}`).picker !== false",),
+                    )
 
 
 def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegistry):
@@ -271,7 +318,13 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
             v_if=("has_data",),
             key=("grid_rebuild_key",),
             layout=("grid_layout", []),
-            row_height=30,
+            is_draggable=(EDITABLE,),
+            is_resizable=(EDITABLE,),
+            margin=(
+                f"frozen ? [{FROZEN_GRID_MARGIN}, {FROZEN_GRID_MARGIN}]"
+                f" : [{GRID_MARGIN}, {GRID_MARGIN}]",
+            ),
+            row_height=(f"frozen ? {FROZEN_ROW_HEIGHT} : {GRID_ROW_HEIGHT}",),
             vertical_compact=True,
             style="width: 100%; min-height: 100%; align-self: flex-start; padding-bottom: 50vh;",
         ):

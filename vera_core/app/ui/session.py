@@ -68,7 +68,9 @@ def recipe_sources(recipe) -> set:
     return set()
 
 
-def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list) -> Session:
+def build_session(
+    state: State, registry: "VeraDataRegistry", all_view_ids: list, frozen=False
+) -> Session:
     placed = state.grid_layout or []
     views = []
     vid_layouts = {entry["i"]: entry for entry in placed}
@@ -107,11 +109,11 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
         if src_id not in open_ports
     }
     globals_ = {k: state[k] for k in SESSION_GLOBAL_KEYS if state.has(k)}
+    globals_["frozen"] = bool(frozen)
     recipes = state.derived_recipes if state.has("derived_recipes") else []
     all_recipes = state.recipes if state.has("recipes") else []
     recipes = [r for r in all_recipes if recipe_sources(r) <= set(file_paths)]
     file_overrides = state["file_overrides"]
-
     session = Session(
         version=SESSION_VERSION,
         file_paths=file_paths,
@@ -125,6 +127,8 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
     return session
 
 
-def save_session(state, registry: VeraDataRegistry, all_view_ids: list, out_path: str):
-    session = build_session(state, registry, all_view_ids)
+def save_session(
+    state, registry: VeraDataRegistry, all_view_ids: list, out_path: str, frozen: bool = False
+):
+    session = build_session(state, registry, all_view_ids, frozen=frozen)
     Path(out_path).write_text(json.dumps(asdict(session), indent=2))

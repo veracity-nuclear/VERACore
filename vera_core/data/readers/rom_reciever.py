@@ -531,7 +531,7 @@ def _receive_states(
 
         idx += 1
 
-        if stream.queue is not None and (idx - 1) % 4 == 0:
+        if stream.queue is not None and (idx - 1) % 3 == 0:
             stream.queue.update(
                 {
                     f"{stream.stream_id}_state_count": idx,

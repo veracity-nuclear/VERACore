@@ -18,6 +18,8 @@ SESSION_GLOBAL_KEYS = [
     "max_layer",
     "thresholds",
     "color_preset",
+    "pages",
+    "current_page",
 ]
 
 SESSION_VERSION = 1

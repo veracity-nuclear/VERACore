@@ -62,6 +62,9 @@ DEFAULT_NB_ROWS = 8
 COLOR_ALL_STATES_DEFAULT = False
 NUM_VIEW_SLOTS = 40
 
+DEFAULT_PAGE_NAME = "Page 1"
+MAX_PAGE_NAME = 40
+
 NO_DATASET_LABEL = "No dataset"
 NO_SELECTION_LABEL = "Select datasets"
 
@@ -328,6 +331,12 @@ def initialize(
         state.setdefault("color_preset", "jet")
         state.setdefault("color_all_states", COLOR_ALL_STATES_DEFAULT)
         state.setdefault("frozen", frozen)
+        state.setdefault("pages", [DEFAULT_PAGE_NAME])
+        state.setdefault("current_page", 0)
+        state.setdefault("page_edit_index", -1)  # tab being renamed, -1 for none
+        state.setdefault("page_cards", [])  # set by _show_page
+        state.setdefault("shown_page", 0)  # page of page_cards, set with it
+        state.setdefault("grid_settling", True)  # card transitions off while a grid builds
 
     def _init_view_state(view_id):
         """Namespaced state for one card.
@@ -481,22 +490,93 @@ def initialize(
         used = set(used_ids)
         available_view_ids = [vid for vid in all_view_ids if vid not in used]
 
+    def _page_items(page):
+        return [item for item in state.grid_layout if item.get("page", 0) == page]
+
+    @state.change("grid_layout", "current_page")
+    def _show_page(**kwargs):
+        """Give the grid the shown page's cards."""
+        state.page_cards = _page_items(state.current_page)
+        state.shown_page = state.current_page
+
+    @ctrl.set("grid_layout_updated")
+    def grid_layout_updated(new_layout):
+        """Copy grid positions into grid_layout by card id."""
+        cards = {card["i"]: card for card in state.grid_layout}
+        for item in new_layout or []:
+            card = cards.get(item.get("i"))
+            if card is None or card.get("page", 0) != state.current_page:
+                continue
+            for key in ("x", "y", "w", "h"):
+                if key in item:
+                    card[key] = item[key]
+
     @ctrl.set("grid_add_view")
     def add_view():
-        """Append an empty card to the grid."""
+        """Append an empty card to the current page."""
         if not available_view_ids:
             return  # every slot is in use
         view_id = available_view_ids.pop(0)
+        page = state.current_page
         state.grid_layout.append(
             dict(
                 x=0,
-                y=get_next_y_from_layout(state.grid_layout),
+                y=get_next_y_from_layout(_page_items(page)),
                 w=12,
                 h=DEFAULT_NB_ROWS,
                 i=view_id,
+                page=page,
             )
         )
         state.dirty("grid_layout")
+
+    @ctrl.set("add_page")
+    def add_page():
+        """Append an empty page and show it."""
+        names = set(state.pages)
+        n = len(state.pages) + 1
+        while f"Page {n}" in names:
+            n += 1
+        state.pages = [*state.pages, f"Page {n}"]
+        state.current_page = len(state.pages) - 1
+
+    @ctrl.set("rename_page")
+    def rename_page(index, name):
+        """Rename a page; a blank name keeps the old one."""
+        state.page_edit_index = -1
+        name = str(name or "").strip()[:MAX_PAGE_NAME]
+        if name and 0 <= index < len(state.pages):
+            pages = list(state.pages)
+            pages[index] = name
+            state.pages = pages
+
+    @ctrl.set("delete_page")
+    def delete_page(index):
+        """Remove a page. Its cards move below the cards of the page before it
+        (or after it, for the first page)"""
+        pages = list(state.pages)
+        if len(pages) <= 1 or not 0 <= index < len(pages):
+            return
+        target = index - 1 if index > 0 else 1
+        below = get_next_y_from_layout(_page_items(target))
+        for item in state.grid_layout:
+            page = item.get("page", 0)
+            if page == index:
+                item["page"], item["y"] = target, item.get("y", 0) + below
+        for item in state.grid_layout:
+            if item["page"] > index:
+                item["page"] -= 1
+        pages.pop(index)
+        shown = state.current_page
+        if shown == index:
+            shown = target if target < index else target - 1
+        elif shown > index:
+            shown -= 1
+        with state:
+            state.pages = pages
+            state.current_page = shown
+            state.dirty("grid_layout")
+            state.grid_rebuild_key += 1
 
     @ctrl.set("grid_remove_view")
     def remove_view(view_id):
@@ -539,7 +619,7 @@ def initialize(
             return
         select_dataset(view_id, src_id, array_name)
         _set_multi_selection(view_id, [(src_id, array_name, None)])
-        state.grid_layout.append(dict(x=x, y=y, w=w, h=h, i=view_id))
+        state.grid_layout.append(dict(x=x, y=y, w=w, h=h, i=view_id, page=state.current_page))
         state[f"grid_view_{view_id}"] = option
         _recompute_card_range(view_id)
 
@@ -681,9 +761,19 @@ def initialize(
                 state.file_error = f"{state.file_error}; {note}" if errors else note
 
             state.max_time = registry.max_state
-            state.frozen = False  # a session freezes only if its globals say so
+            state.frozen = False
+            state.pages = [DEFAULT_PAGE_NAME]
+            state.current_page = 0
+            state.page_edit_index = -1
             for key, value in session.globals.items():
                 state[key] = value
+            state.frozen = bool(state.frozen) or frozen
+            pages = [str(name) for name in (state.pages or [])] or [DEFAULT_PAGE_NAME]
+            last = len(pages) - 1
+            for item in state.grid_layout:
+                item["page"] = min(max(int(item.get("page", 0)), 0), last)
+            state.pages = pages
+            state.current_page = min(max(int(state.current_page), 0), last)
             registry.change_all_active_state(session.globals.get("selected_time", 0))
 
             # Slots used by the session must not be handed out again, and the

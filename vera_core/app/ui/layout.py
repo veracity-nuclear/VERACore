@@ -43,6 +43,22 @@ FROZEN_LABEL_STYLE = "; ".join(
     ]
 )
 
+PAGE_CARDS = "page_cards"
+SHOW_PAGE_STRIP = "has_data && (!frozen || pages.length > 1)"
+PAGE_STRIP_STYLE = "; ".join(
+    [
+        "position: sticky",
+        "top: 0",
+        "z-index: 3",
+        "display: flex",
+        "align-items: center",
+        "height: 28px",
+        "padding: 0 4px",
+    ]
+)
+
+GRID_CSS = ".grid-settling .vue-grid-item { transition: none !important; }"
+
 FOOTER_LABEL = """
 (function (received) {
     var names = Object.keys(received);
@@ -156,9 +172,73 @@ def build_toolbar(tb, ctrl: Controller, registry):
             vuetify.VIcon("mdi-plus")
 
 
+def build_page_strip(ctrl: Controller):
+    """Tabs above the grid. Double-click renames a tab; x deletes the shown page."""
+    with html.Div(
+        v_if=(SHOW_PAGE_STRIP,),
+        style=PAGE_STRIP_STYLE,
+        v_bind_style=(
+            "dark_mode ? { backgroundColor: '#121212' } : { backgroundColor: '#f5f5f5' }",
+        ),
+    ):
+        with vuetify.VTabs(
+            v_model=("current_page",),
+            height=28,
+            show_arrows=True,
+            background_color="transparent",
+            slider_size=2,
+            # Only as wide as its tabs (Vuetify's default is 100%), so the add
+            # button sits right after the last tab; min-width 0 lets it shrink
+            # to scroll arrows when the tabs overflow.
+            style="flex: 0 1 auto; min-width: 0; width: auto;",
+        ):
+            with vuetify.VTab(
+                v_for="(name, index) in pages",
+                key="index",
+                classes="text-none px-3",
+                style="min-width: 0;",
+            ):
+                vuetify.VTextField(
+                    v_if=("!frozen && page_edit_index === index",),
+                    value=("name",),
+                    autofocus=True,
+                    dense=True,
+                    hide_details=True,
+                    single_line=True,
+                    classes="ma-0 pa-0 text-body-2",
+                    style="width: 120px;",
+                    # Vuetify fires change on Enter and on blur.
+                    change=(ctrl.rename_page, "[index, $event]"),
+                )
+                html.Span(
+                    "{{ name }}",
+                    v_else=True,
+                    dblclick="if (!frozen) { page_edit_index = index }",
+                    classes="text-body-2",
+                    title=("frozen ? name : 'Double-click to rename'",),
+                )
+                with vuetify.VBtn(
+                    v_if=("!frozen && index === current_page && pages.length > 1",),
+                    icon=True,
+                    x_small=True,
+                    classes="ml-1",
+                    title="Delete page (its cards move to the neighboring page)",
+                    click=(ctrl.delete_page, "[index]"),
+                ):
+                    vuetify.VIcon("mdi-close", x_small=True)
+        with vuetify.VBtn(
+            v_if=(EDITABLE,),
+            icon=True,
+            small=True,
+            title="Add page",
+            click=ctrl.add_page,
+        ):
+            vuetify.VIcon("mdi-plus", small=True)
+
+
 def build_grid_card(ctrl: Controller):
     with grid.GridItem(
-        v_for="item in grid_layout",
+        v_for=f"item in {PAGE_CARDS}",
         key="item.i",
         v_bind="item",
         style="touch-action: none;",
@@ -302,6 +382,7 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
     VersionChecker.build_version_dialog(ctrl)
 
     build_axial_slider()
+    build_page_strip(ctrl)
     with vuetify.VContainer(fluid=True, classes="pa-0 fill-height", style="user-select: none;"):
         # Empty state: prompt the user to open a file.
         with html.Div(
@@ -316,8 +397,13 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
 
         with grid.GridLayout(
             v_if=("has_data",),
-            key=("grid_rebuild_key",),
-            layout=("grid_layout", []),
+            key=("`${grid_rebuild_key}_${shown_page}`",),
+            layout=(PAGE_CARDS, []),
+            # Positions go to grid_layout by card id; see grid_layout_updated.
+            layout_updated=(ctrl.grid_layout_updated, "[$event]"),
+            classes=("grid_settling ? 'grid-settling' : ''",),
+            layout_created="grid_settling = true",
+            layout_ready="requestAnimationFrame(() => requestAnimationFrame(() => { grid_settling = false }))",
             is_draggable=(EDITABLE,),
             is_resizable=(EDITABLE,),
             margin=(
@@ -482,6 +568,7 @@ def build_layout(server: Server, state: State, ctrl: Controller, registry: VeraD
     with SinglePageLayout(server) as layout:
         layout.root.classes = "{ busy: trame__busy }"
         client.ClientTriggers(mounted="$vuetify.theme.dark = dark_mode")
+        client.Style(GRID_CSS)
         with layout.toolbar as tb:
             build_toolbar(tb, ctrl, registry)
         with layout.content:

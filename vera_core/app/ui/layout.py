@@ -45,6 +45,7 @@ FROZEN_LABEL_STYLE = "; ".join(
 
 PAGE_CARDS = "page_cards"
 SHOW_PAGE_STRIP = "has_data && (!frozen || pages.length > 1)"
+PAGE_STRIP_PX = 28
 PAGE_STRIP_STYLE = "; ".join(
     [
         "position: sticky",
@@ -52,7 +53,7 @@ PAGE_STRIP_STYLE = "; ".join(
         "z-index: 3",
         "display: flex",
         "align-items: center",
-        "height: 28px",
+        f"height: {PAGE_STRIP_PX}px",
         "padding: 0 4px",
     ]
 )
@@ -183,7 +184,7 @@ def build_page_strip(ctrl: Controller):
     ):
         with vuetify.VTabs(
             v_model=("current_page",),
-            height=28,
+            height=PAGE_STRIP_PX,
             show_arrows=True,
             background_color="transparent",
             slider_size=2,
@@ -383,7 +384,16 @@ def build_content(layout, state: State, ctrl: Controller, registry: VeraDataRegi
 
     build_axial_slider()
     build_page_strip(ctrl)
-    with vuetify.VContainer(fluid=True, classes="pa-0 fill-height", style="user-select: none;"):
+    with vuetify.VContainer(
+        fluid=True,
+        classes="pa-0 fill-height",
+        style="user-select: none;",
+        # Fill only what the page strip leaves, so a page whose cards fit
+        # does not scroll by the strip's height.
+        v_bind_style=(
+            f"({SHOW_PAGE_STRIP}) ? {{ height: 'calc(100% - {PAGE_STRIP_PX}px)' }} : {{}}",
+        ),
+    ):
         # Empty state: prompt the user to open a file.
         with html.Div(
             v_if=("!has_data",),

@@ -218,11 +218,13 @@ class RomStream:
         request_port: int | None = None,
         config_path: str | None = None,
         window: StreamWindow | None = None,
+        request_host: str | None = None,
     ):
         self.port = port
         self.stream_id = generate_stream_identifier(stream_id)
         self.queue = queue
         self.host = host
+        self.request_host = request_host or host
         self.window = window or StreamWindow()
         self.pending: deque[VeraOutState] = deque(maxlen=self.window.max_states)
 
@@ -264,7 +266,7 @@ class RomStream:
             port = self.request_port
 
         sock.setsockopt(zmq.LINGER, 0)
-        sock.connect(f"tcp://{self.host}:{port}")
+        sock.connect(f"tcp://{self.request_host}:{port}")
 
         try:
             sock.send_json(
@@ -350,7 +352,7 @@ def _build_config(config, stream: RomStream, config_idx: int | None = None):
     vera_source = VeraDataSource(
         core=core,
         states=[DUMMY_STATE],
-        provenance=f"stream from port {stream.port}",
+        provenance=f"stream from {stream.host}:{stream.port}",
         close_callback=stream.close,
         state_caching=False,
     )
@@ -556,10 +558,10 @@ def _data_receiver(stream: RomStream, config=None):
 
     socket.setsockopt(zmq.RCVTIMEO, 200)
 
-    endpoint = f"tcp://{stream.host}:{stream.port}"
-    socket.connect(endpoint)
-
     try:
+        # Inside the try so a bad host is reported instead of killing the thread.
+        socket.connect(f"tcp://{stream.host}:{stream.port}")
+
         if router_mode:
             socket.send(b"HELLO")
 

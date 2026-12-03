@@ -717,6 +717,8 @@ def initialize(
                     state.file_error = f"Session file not found: {path}"
                     return
 
+            for src_id in set(StreamMenu.streams) | set(state.ports_opened):
+                StreamMenu.forget_stream(server, state, src_id)
             registry.clear()
             file_overrides = session.file_overrides
             for src_id, path in session.file_paths.items():
@@ -728,11 +730,17 @@ def initialize(
                 port = stream_info.get("stream_port")
                 request_port = stream_info.get("request_port")
                 config_path = stream_info.get("config_file")
-                if not Path(config_path).is_file():
+                if config_path and not Path(config_path).is_file():
                     print("cannot find config", config_path)
                     continue
-                print("connecting to stream", port)
-                ctrl.connect_stream(port, src_id, request_port, config_path)
+                ctrl.connect_stream(
+                    port,
+                    src_id,
+                    request_port,
+                    config_path,
+                    stream_info.get("host"),
+                    stream_info.get("request_host"),
+                )
             if session.default_src_id in registry:
                 registry.default_src_id = session.default_src_id
 

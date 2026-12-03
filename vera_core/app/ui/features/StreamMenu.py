@@ -13,6 +13,7 @@ from .file_picker_entry import launch_picker
 
 STREAM_WINDOW = StreamWindow(max_states=700, max_age_s=60)
 CONFIG_FILTER = "json"
+DEFAULT_HOST = "127.0.0.1"
 
 stream_menu_state_initialized = False
 streams: dict[str, RomStream] = {}
@@ -25,6 +26,16 @@ def stream_src_ids(registry: VeraDataRegistry) -> list[str]:
 
 def _optional_port(value) -> int | None:
     return None if value in (None, "") else int(value)
+
+
+def _optional_host(value) -> str | None:
+    """Stripped host name or IPv4 address, or None when blank."""
+    host = str(value or "").strip()
+    if not host:
+        return None
+    if any(c.isspace() or c in ":/" for c in host):
+        raise ValueError(host)
+    return host
 
 
 def _total_received(src) -> int:
@@ -91,7 +102,9 @@ def register_stream_menu_state_ctrl(
     Register trame state for stream menu
 
     state.show_stream_dialog : show flag for stream menu UI
+    state.stream_host : host of the data stream; empty means DEFAULT_HOST
     state.stream_port : state that stores the user selected port for the stream being added
+    state.stream_request_host : optional host for requests to the ROM; empty means the stream host
     state.stream_request_port : optional port for requests to the ROM; empty means the stream port
     state.stream_config_path : optional path to a config file for the stream, set by the picker
     state.stream_config_name : file name of stream_config_path, for display
@@ -100,7 +113,9 @@ def register_stream_menu_state_ctrl(
     state.stream_connecting : state that is set to true while a stream has been added by user but not established connection yet
     """
     state.show_stream_dialog = False
+    state.stream_host = ""
     state.stream_port = None
+    state.stream_request_host = ""
     state.stream_request_port = None
     state.stream_config_path = ""
     state.stream_config_name = ""
@@ -129,7 +144,9 @@ def register_stream_menu_state_ctrl(
         _update_lag()
 
     def _reset_form():
+        state.stream_host = ""
         state.stream_port = None
+        state.stream_request_host = ""
         state.stream_request_port = None
         state.stream_config_path = ""
         state.stream_config_name = ""
@@ -228,12 +245,22 @@ def register_stream_menu_state_ctrl(
         stream_source_name,
         request_port=None,
         config_path=None,
+        host=None,
+        request_host=None,
     ):
         try:
             port = int(stream_port)
             request_port = _optional_port(request_port)
         except (TypeError, ValueError):
             state.stream_error = "Ports must be whole numbers."
+            return
+        try:
+            host = _optional_host(host) or DEFAULT_HOST
+            request_host = _optional_host(request_host) or host
+        except ValueError as e:
+            state.stream_error = (
+                f"Invalid host '{e}'. Enter a host name or IPv4 address without a scheme or port."
+            )
             return
         if stream_source_name in registry.src_ids():
             state.stream_error = (
@@ -246,6 +273,8 @@ def register_stream_menu_state_ctrl(
             stream = RomStream(
                 port=port,
                 stream_id=stream_source_name,
+                host=host,
+                request_host=request_host,
                 queue=state_queue,
                 window=STREAM_WINDOW,
                 request_port=request_port,
@@ -267,7 +296,9 @@ def register_stream_menu_state_ctrl(
 
         streams[stream_source_name] = stream
         state.ports_opened[stream_source_name] = {
+            "host": host,
             "stream_port": port,
+            "request_host": request_host,
             "request_port": request_port,
             "config_file": config_path,
         }
@@ -314,10 +345,26 @@ def build_stream_dialog(ctrl: Controller):
 
                     with html.Div(classes="d-flex mb-4", style="gap: 16px;"):
                         vuetify.VTextField(
+                            v_model=("stream_host",),
+                            label="Host",
+                            placeholder=DEFAULT_HOST,
+                            hide_details=True,
+                            dense=True,
+                        )
+                        vuetify.VTextField(
                             v_model=("stream_port",),
                             label="Port",
                             placeholder="8000",
                             type="number",
+                            hide_details=True,
+                            dense=True,
+                        )
+
+                    with html.Div(classes="d-flex mb-4", style="gap: 16px;"):
+                        vuetify.VTextField(
+                            v_model=("stream_request_host",),
+                            label="Request host (optional)",
+                            placeholder="Same as host",
                             hide_details=True,
                             dense=True,
                         )
@@ -365,7 +412,8 @@ def build_stream_dialog(ctrl: Controller):
                     color="primary",
                     click=(
                         ctrl.connect_stream,
-                        "[stream_port, stream_source_name, stream_request_port, stream_config_path]",
+                        "[stream_port, stream_source_name, stream_request_port, stream_config_path,"
+                        " stream_host, stream_request_host]",
                     ),
                     disabled=("!stream_port || !stream_source_name || stream_connecting",),
                 )

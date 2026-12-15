@@ -74,6 +74,17 @@ def set_states_received(state: State, stream_source_name: str, count: int | None
     state.stream_states_received = received
 
 
+def set_stream_label(state: State, src_id: str, label: str | None):
+    labels = dict(state.stream_labels)
+
+    if label is None:
+        labels.pop(src_id, None)
+    else:
+        labels[src_id] = label
+
+    state.stream_labels = labels
+
+
 def get_stream(src_id: str) -> RomStream | None:
     """Live stream behind a source id, or None."""
     return streams.get(src_id)
@@ -124,6 +135,7 @@ def register_stream_menu_state_ctrl(
     state.stream_connecting = False
     state.ports_opened = {}
     state.stream_states_received = {}
+    state.stream_labels = {}
     # Follow the newest state; this is turned off/false when the user scrubs.
     state.stream_live = True
     state.stream_lag = ""
@@ -173,6 +185,7 @@ def register_stream_menu_state_ctrl(
             registry.add_src(stream_source, stream_source_name)
             state.stream_live = True
             set_states_received(state, stream_source_name, _total_received(stream_source))
+            set_stream_label(state, stream_source_name, stream.display_label)
             refresh_src_tree(state, registry)
             state.has_data = True
             if was_empty:

@@ -432,8 +432,12 @@ RESUME_AT_END = "stream_live = selected_time >= max_time"
 
 
 def build_live_control():
-    """LIVE chip while following the stream; lag and a "Go live" button while paused."""
-    with html.Div(v_if=(STREAMING,), classes="d-flex align-center", style="gap: 8px;"):
+    """Live controls and stream identification."""
+    with html.Div(
+        v_if=(STREAMING,),
+        classes="d-flex align-center",
+        style="gap: 8px;",
+    ):
         with vuetify.VChip(
             v_if=("stream_live",),
             x_small=True,
@@ -443,12 +447,14 @@ def build_live_control():
         ):
             vuetify.VIcon("mdi-circle", x_small=True, left=True)
             html.Span("LIVE")
+
         with vuetify.Template(v_else=True):
             html.Span(
                 "{{ stream_lag }}",
                 classes="text-caption text--secondary",
                 style="font-variant-numeric: tabular-nums;",
             )
+
             with vuetify.VBtn(
                 x_small=True,
                 outlined=True,
@@ -456,6 +462,17 @@ def build_live_control():
             ):
                 vuetify.VIcon("mdi-skip-forward", x_small=True, left=True)
                 html.Span("Go live")
+
+        with vuetify.VChip(
+            v_for="(label, name) in stream_labels",
+            key="name",
+            x_small=True,
+            outlined=True,
+            label=True,
+            title=("name",),
+            style="white-space: nowrap;",
+        ):
+            html.Span("{{ Object.keys(stream_labels).length > 1 ? name + ': ' + label : label }}")
 
 
 def build_footer(ft):

@@ -10,7 +10,7 @@ import numpy as np
 from vera_core.data.dtypes import VeraDataset, VeraDtype
 from vera_core.data.model import DatasetSource, VeraDataSource, VeraOutCore, VeraOutState
 from vera_core.data.readers.mock import DictDatasetSource
-from vera_core.data.readers.netl_triga_adapter import NetlTrigaAdapter
+from vera_core.data.readers.netl_triga_adapter import UNITS, NetlTrigaAdapter
 from vera_core.data.readers.rom import RomBasis
 
 DUMMY_STATE = VeraOutState(source=DictDatasetSource(arrays={}), idx=0, core=None)
@@ -212,6 +212,11 @@ class RomStream:
         return self._thread.is_alive()
 
     @property
+    def flux_locations(self) -> list[str]:
+        """Positions whose thermal flux the twin can plan for."""
+        return self.adapter.flux_locations
+
+    @property
     def supported_actions(self) -> frozenset[str]:
         return self.adapter.supported_actions
 
@@ -292,6 +297,7 @@ def _data_receiver(stream: RomStream):
                     dataset_dtypes=source.core.shape_to_dtype,
                     forecasts=state.forecasts,
                     arrays=state.arrays,
+                    units=UNITS,
                 )
                 stream.pending.append(VeraOutState(source=ds, idx=idx, core=source.core))
                 if stream.queue is not None:

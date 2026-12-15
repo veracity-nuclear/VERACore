@@ -1,9 +1,12 @@
 """Adapter for NETL TRIGA TwinHost, protocol version 1.
 
 The server publishes MessagePack state envelopes; describe identifies the ROM.
-All geometry and projected basis matrices are loaded from a local corral.
+All geometry and projected basis matrices are loaded from a local corral. The
+server's reduced model (the "rom" request) identifies that basis and supplies
+the fuel element labels, power rows and temperature planes.
 """
 
+import io
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,6 +16,41 @@ import msgpack
 import msgpack_numpy
 import numpy as np
 import zmq
+
+THERMAL_POINT = "point::thermal_"  # reduced model key prefix, then the location
+PIN_MAP = "pins"  # the twin's pin map in its reduced model
+# Array in the reduced model that identifies each kind of basis.
+FINGERPRINT_KEYS = {"dmdc": "a", "quasi-static": "z_ref"}
+# A temperature plane belongs to a mesh layer within this distance, as in the twin.
+PLANE_TOLERANCE_CM = 0.5
+FORECAST_TIME_KEY = "ekf_forecast_t"
+# Series -> the message key of the forecast that continues it.
+FORECASTS = {
+    "ekf_power": "ekf_forecast_power",
+    "ekf_indication": "ekf_forecast_indication",
+    "ekf_fuel_temp_tc": "ekf_forecast_fuel_temp_tc",
+    "pin_peak_temp": "pin_forecast_peak",
+    "tc_TC1_model": "tc_forecast_TC1",
+    "tc_TC2_model": "tc_forecast_TC2",
+}
+
+UNITS = {
+    "Pin Power": "kW",
+    "Fuel Temp Profile": "C",
+    "Fuel Temp TC": "C",
+    "pin_peak_temp": "C",
+    "tc_TC1_model": "C",
+    "tc_TC2_model": "C",
+    "pool_temp_K": "K",
+    "fuel_temp": "K",
+    "fuel_temp_tc": "K",
+    "ekf_fuel_temp": "K",
+    "ekf_fuel_temp_tc": "K",
+    "power": "W",
+    "field_power": "W",
+    "ekf_power": "W",
+    "sample_activity_ci": "Ci",
+}
 
 
 @dataclass(frozen=True)
@@ -29,6 +67,38 @@ class LoadedRom:
     rank: int
     scale_name: str
     basis_path: Path
+
+
+@dataclass(frozen=True)
+class PinModel:
+    """The twin's fuel elements, and where they go in VeraCore's core map."""
+
+    rows: np.ndarray  # (elements, rank) power rows, twin order
+    order: np.ndarray  # (core pins,) twin element index of each core pin
+    n_fuelled: int
+    field_planes: np.ndarray  # temperature planes that lie on the mesh
+    layers: np.ndarray  # mesh layer of each of those planes
+    n_layers: int
+
+    def powers(self, reduced: np.ndarray, power_w: float) -> dict[str, np.ndarray]:
+        """Element powers as the twin computes them, in core map order."""
+        integrals = np.clip(self.rows @ reduced, 0.0, None)
+        total = integrals.sum()
+        shares = integrals / total if total > 0 else np.zeros_like(integrals)
+        return {
+            "Pin Power": (shares * power_w / 1e3)[self.order],
+            "Pin Relative Power": (shares * self.n_fuelled)[self.order],
+        }
+
+    def profile(self, field: np.ndarray) -> np.ndarray:
+        """(planes, elements, radial) to (radial, 1, 1, 1, layers, core pins).
+
+        Layers without a temperature plane are NaN.
+        """
+        out = np.full((field.shape[2], 1, 1, 1, self.n_layers, len(self.order)), np.nan)
+        selected = field[self.field_planes][:, self.order]
+        out[:, 0, 0, 0, self.layers] = selected.transpose(2, 0, 1)
+        return out
 
 
 @dataclass(frozen=True)
@@ -121,6 +191,52 @@ def load_rom(config_path: Path, metadata: dict) -> LoadedRom:
     return LoadedRom(selection, config, matrices, rank, scale_name, basis_path)
 
 
+def basis_verified(reduced, loaded: LoadedRom) -> bool:
+    """Compare the twin's model with the one the local basis was exported from.
+
+    False when the catalog predates fingerprints. Raises on a mismatch.
+    """
+    expected = loaded.config["rom"].get("fingerprint")
+    if expected is None:
+        return False
+    expected = np.asarray(expected, dtype=float)
+    actual = reduced[FINGERPRINT_KEYS[loaded.selection.kind]]
+    if actual.shape != expected.shape or not np.allclose(actual, expected, rtol=1e-6, atol=0):
+        raise ValueError(
+            f"{loaded.basis_path.name} was exported from a different ROM than the twin "
+            "is running. Export the basis again."
+        )
+    return True
+
+
+def load_pin_model(reduced, core: dict) -> PinModel:
+    """Match the twin's fuel elements and planes to the VeraCore core."""
+    labels = [str(label) for label in reduced[f"pinlabels::{PIN_MAP}"]]
+    position = {label: i for i, label in enumerate(labels)}
+    missing = [name for name in core["pin_names"] if name not in position]
+    if missing:
+        raise ValueError(f"Core pins missing from the twin's fuel elements: {missing}")
+
+    mesh = np.asarray(core["axial_mesh"], dtype=float)
+    midpoints = (mesh[:-1] + mesh[1:]) / 2
+    distance = np.abs(reduced[f"pinz::{PIN_MAP}"][:, None] - midpoints)
+    layers = distance.argmin(axis=1)
+    # The thermocouple plane lies between mesh midpoints and has no layer.
+    field_planes = np.flatnonzero(distance.min(axis=1) <= PLANE_TOLERANCE_CM)
+    layers = layers[field_planes]
+    if len(np.unique(layers)) != len(layers):
+        raise ValueError("Two temperature planes fall in the same axial layer")
+
+    return PinModel(
+        rows=reduced[f"pinrows::{PIN_MAP}"],
+        order=np.array([position[name] for name in core["pin_names"]]),
+        n_fuelled=int(np.count_nonzero(reduced[f"pinvol::{PIN_MAP}"] > 0)),
+        field_planes=field_planes,
+        layers=layers,
+        n_layers=len(midpoints),
+    )
+
+
 class NetlTrigaAdapter:
     """One session: metadata handshake, local basis selection and PUB decoding."""
 
@@ -129,6 +245,10 @@ class NetlTrigaAdapter:
         self.timeout_ms = timeout_ms
         self.metadata: dict | None = None
         self.rom: LoadedRom | None = None
+        self.pins: PinModel | None = None
+        self.flux_locations: list[str] = []
+        self.verified = False
+        self._warned_radial = False
         self._last_seq: int | None = None
         self._arrays: dict[str, np.ndarray] = {}
 
@@ -138,6 +258,15 @@ class NetlTrigaAdapter:
         if not isinstance(metadata, dict):
             raise ValueError("Invalid describe response")
         rom = load_rom(self.config_path, metadata)
+        model = self._request(host, request_port, {"cmd": "rom"})
+        with np.load(io.BytesIO(model), allow_pickle=False) as reduced:
+            self.verified = basis_verified(reduced, rom)
+            self.pins = load_pin_model(reduced, rom.config["core"])
+            self.flux_locations = [
+                key.removeprefix(THERMAL_POINT)
+                for key in reduced.files
+                if key.startswith(THERMAL_POINT)
+            ]
         self.metadata = metadata
         self.rom = rom
         self._last_seq = None
@@ -211,28 +340,33 @@ class NetlTrigaAdapter:
         # Wall-clock publication timestamps are not correct during replay.
         scalars["time_us"] = round(float(message["time"]) * 1e6)
 
-        # Preserve configured incoming array names. NETL sends larger arrays
-        # only when changed, so retain the most recent value until replaced.
-        mapped = {name for name in (self.rom.config.get("mappings") or {}).values() if name}
-        mapped.update(("pin_temp_field", "pin_temps"))
-        for name in mapped.intersection(message):
-            value = np.asarray(message[name])
-            if value.ndim > 0 and value.dtype.kind in "biuf":
-                value.flags.writeable = False
-                self._arrays[name] = value
+        # NETL sends larger arrays only when changed, so keep the last of each.
+        if "pin_temp_field" in message:
+            field = np.asarray(message["pin_temp_field"], dtype=float)
+            self._arrays["Fuel Temp Profile"] = self.pins.profile(field)
+            expected = self.rom.config["core"]["radial_modes"]
+            if field.shape[2] != expected and not self._warned_radial:
+                self._warned_radial = True
+                print(
+                    f"[Warning] Fuel Temp Profile is hidden: the twin sends {field.shape[2]} "
+                    f"radial points but the catalog's radial_modes is {expected}"
+                )
+        if "pin_temps" in message:
+            temps = np.asarray(message["pin_temps"], dtype=float)
+            self._arrays["Fuel Temp TC"] = temps[self.pins.order]
+        arrays = self._arrays | self.pins.powers(reduced, scale)
 
-        # Preserve existing 2-D forecast contract. NETL's separate 1-D time
-        # and forecast vectors are exposed raw until VeraCore's API is verified.
-        forecasts = {}
-        arrays = dict(self._arrays)
-        for name, value in message.items():
-            if "forecast" in name or name == "ekf_forecast_t":
-                value = np.asarray(value)
-                if value.dtype.kind in "biuf":
-                    if value.ndim == 2:
-                        forecasts[name] = value
-                    elif value.ndim == 1:
-                        arrays[name] = value
+        # Keyed by the series each continues; (points, 2): seconds ahead, value.
+        ahead = message.get(FORECAST_TIME_KEY)
+        forecasts = (
+            {}
+            if ahead is None
+            else {
+                series: np.column_stack((ahead, message[key]))
+                for series, key in FORECASTS.items()
+                if key in message
+            }
+        )
         return StreamState(scalars, reduced, scale, arrays, forecasts)
 
     @property
@@ -244,7 +378,8 @@ class NetlTrigaAdapter:
             "quasi-static": "QS",
         }.get(selection.kind, selection.kind)
 
-        return f"{kind} · Config {selection.config}"
+        label = f"{kind} · Config {selection.config}"
+        return label if self.verified else f"{label} · basis unverified"
 
     def _request(
         self,
@@ -281,6 +416,10 @@ class NetlTrigaAdapter:
                 "run": values.get("run"),
                 "since": int(values.get("since", 0)),
             }
+        if action == "plan_start":
+            return {"cmd": "plan_start", "argv": list(values["argv"])}
+        if action == "plan_stop":
+            return {"cmd": "plan_stop"}
         if action == "remove_sample":
             return {"cmd": "act", "action": "clear_sample", "values": {}}
         if action != "insert_sample":
@@ -338,6 +477,12 @@ class NetlTrigaAdapter:
             ):
                 raise RuntimeError("Invalid planner polling response")
             return reply
+        if action == "plan_start":
+            if not isinstance(reply, dict) or "run" not in reply:
+                raise RuntimeError("Invalid planner start response")
+            return reply
+        if action == "plan_stop":  # ok is False when no plan was running
+            return reply
 
         if not isinstance(reply, dict) or reply.get("ok") is not True:
             raise RuntimeError("Invalid or unsuccessful response from NETL twin")
@@ -350,6 +495,8 @@ class NetlTrigaAdapter:
             {
                 "insert_sample",
                 "remove_sample",
+                "plan_start",
                 "plan_poll",
+                "plan_stop",
             }
         )

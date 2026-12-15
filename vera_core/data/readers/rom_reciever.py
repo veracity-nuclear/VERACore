@@ -10,8 +10,8 @@ import numpy as np
 from vera_core.data.dtypes import VeraDataset, VeraDtype
 from vera_core.data.model import DatasetSource, VeraDataSource, VeraOutCore, VeraOutState
 from vera_core.data.readers.mock import DictDatasetSource
-from vera_core.data.readers.netl_triga_adapter import UNITS, NetlTrigaAdapter
 from vera_core.data.readers.rom import RomBasis
+from vera_core.data.readers.rom_adapter import UNITS, NetlTrigaAdapter
 
 DUMMY_STATE = VeraOutState(source=DictDatasetSource(arrays={}), idx=0, core=None)
 

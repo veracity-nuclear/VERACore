@@ -106,6 +106,13 @@ class DatasetSource(ABC):
     def has(self, name: str) -> bool:
         return self.shape(name) is not None
 
+    def forecasts(self, name: str) -> tuple[float, np.ndarray] | None:
+        """Forecast continuing the scalar series `name`, or None.
+
+        Returns (t0_us, points), points being (n, 2): seconds after t0, value.
+        """
+        return None
+
 
 class DatasetStore:
     """Lazily exposes a source's datasets, caching reads on request.

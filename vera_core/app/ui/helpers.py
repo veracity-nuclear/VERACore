@@ -74,7 +74,7 @@ def set_info(view_id, state: State, registry: VeraDataRegistry):
     state[f"label_info_{view_id}"] = {
         "Exposure": np.round(exposure[0], decimals=3) if exposure is not None else "not recorded",
         "Assembly": vera_source.core.assembly_label(assy, dtype),
-        "Layer": _layer_elevation(axial_mesh, layer),
+        "Layer": _layer_elevation(axial_mesh, layer) if dtype.has_axial_dim() else None,
         "Pin_x": int(i),
         "Pin_y": int(j),
     }

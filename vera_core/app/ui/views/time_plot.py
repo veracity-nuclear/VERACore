@@ -64,7 +64,6 @@ def to_x(values, axis):
 
 
 SERIES_COLORS = qualitative.Plotly
-FORECAST_ARRAYS = {"DT_power": "power_forecast"}  # series -> forecast that continues it
 
 
 def forecast_trace(forecast, t0_us, last_value, axis, name, color):
@@ -86,12 +85,6 @@ def forecast_trace(forecast, t0_us, last_value, axis, name, color):
     )
 
 
-def newest_forecast(state: VeraOutState, name: str):
-    """(t0_us, forecast) from the newest state, or None if it has none."""
-    getter = getattr(state.source, "forecasts", None)
-    return getter(name) if getter is not None else None
-
-
 def initialize(server, registry: VeraDataRegistry, view_id):
     state, ctrl = server.state, server.controller
 
@@ -103,6 +96,10 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state[time_axes_options_key] = ["state_count"]
     log_scale_key = f"time_plot_log_scale_{view_id}"
     state[log_scale_key] = False
+    show_forecast_key = f"time_plot_show_forecast_{view_id}"
+    state[show_forecast_key] = True
+    has_forecast_key = f"time_plot_has_forecast_{view_id}"  # a plotted series has one
+    state[has_forecast_key] = False
 
     selected_set_key = f"multi_selected_{view_id}"
 
@@ -150,6 +147,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     def create_line():
         figure = go.Figure()
         series_count = 0
+        has_forecast = False
         axis = state[time_axis_key]
         is_date = axis in DATE_AXES
         state_label = "" if axis == "state_count" else " (state %{customdata})"
@@ -195,11 +193,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                         customdata=state_idx,
                     )
                 )
-                forecast = (
-                    newest_forecast(src.active_state, FORECAST_ARRAYS[array_name])
-                    if array_name in FORECAST_ARRAYS
-                    else None
-                )
+                forecast = states[-1].source.forecasts(array_name)
                 if forecast is not None:
                     t0_us, points = forecast
                     trace = forecast_trace(
@@ -211,7 +205,10 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                         color,
                     )
                     if trace is not None:
-                        figure.add_trace(trace)
+                        has_forecast = True
+                        if state[show_forecast_key]:
+                            figure.add_trace(trace)
+        state[has_forecast_key] = has_forecast
 
         x_val = registry.time_axis_value(axis, int(state["selected_time"]))
         if is_date:
@@ -250,6 +247,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         selected_set_key,
         time_axis_key,
         log_scale_key,
+        show_forecast_key,
         f"locked_{view_id}",
     )
     last_drawn = None
@@ -307,6 +305,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             f"locked_{view_id}",
             time_axis_key,
             log_scale_key,
+            show_forecast_key,
         ],
     )
 
@@ -358,6 +357,16 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                             input_value=(f"axis === {time_axis_key}",),
                         ):
                             vuetify.VListItemTitle("{{ %s }}" % _axis_label_js("axis"))
+                vuetify.VBtn(
+                    "FCST",
+                    v_if=(has_forecast_key,),
+                    x_small=True,
+                    text=True,
+                    click=f"{show_forecast_key} = !{show_forecast_key}",
+                    color=(f"{show_forecast_key} ? 'primary' : 'grey'",),
+                    title=(f"{show_forecast_key} ? 'Hide forecast' : 'Show forecast'",),
+                    style=OVERLAY_BTN_STYLE,
+                )
                 vuetify.VBtn(
                     "{{ %s ? 'LOG' : 'LIN' }}" % log_scale_key,
                     x_small=True,

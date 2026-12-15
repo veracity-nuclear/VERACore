@@ -216,7 +216,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
                 html.Div(
                     "Exposure {{ " + info + ".Exposure }}"
                     " · ({{ " + info + ".Assembly }})"
-                    " · Axial - {{ " + info + ".Layer }}",
+                    "{{ " + info + ".Layer === null ? '' : ' · Axial - ' + " + info + ".Layer }}",
                     classes="text-caption",
                 )
                 vuetify.VCheckbox(

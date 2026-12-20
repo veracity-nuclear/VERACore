@@ -1,0 +1,4 @@
+<div class="vera-myplugin-hello" :class="{ dark }" @click="$emit('click')">
+  <div class="message">{{ message }}</div>
+  <div class="count">Clicked {{ count }} {{ count === 1 ? 'time' : 'times' }}</div>
+</div>

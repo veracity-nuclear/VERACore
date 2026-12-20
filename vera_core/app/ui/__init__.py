@@ -6,7 +6,7 @@ import numpy as np
 from trame.app.asynchronous import StateQueue
 from trame_server.core import Server
 
-from vera_core.app.plugins import check_unique_names, discover_view_modules
+from vera_core.app.plugins import check_unique_names, discover_adapters, discover_view_modules
 from vera_core.data.analysis.color import finite_range, union_range
 from vera_core.data.dtypes import LATERAL_SURFACES, VeraDataset, VeraDtype
 from vera_core.data.model import VeraDataSource, nan_out_non_fuel
@@ -448,7 +448,9 @@ def initialize(
     FileMenu.register_file_menu_state_ctrl(state, ctrl, registry, view_ids=all_view_ids)
     FileMenu.register_session_state_ctrl(state, ctrl, registry)
     SaveSession.register_session_menu_state_ctrl(state, ctrl, registry, all_view_ids)
-    StreamMenu.register_stream_menu_state_ctrl(state, ctrl, registry, state_queue)
+    StreamMenu.register_stream_menu_state_ctrl(
+        state, ctrl, registry, state_queue, discover_adapters()
+    )
     LocateMenu.register_locate_state_ctrl(state, ctrl, registry)
     VersionChecker.register_version_check_ctrl(state, ctrl)
 
@@ -726,6 +728,7 @@ def initialize(
                     open_vera_file_data_source(path, core_overrides=file_overrides.get(path, {})),
                     src_id=src_id,
                 )
+            state.stream_error = ""
             for src_id, stream_info in session.stream_ports.items():
                 port = stream_info.get("stream_port")
                 request_port = stream_info.get("request_port")
@@ -740,7 +743,10 @@ def initialize(
                     config_path,
                     stream_info.get("host"),
                     stream_info.get("request_host"),
+                    stream_info.get("adapter"),
                 )
+            if state.stream_error:
+                state.show_stream_dialog = True
             if session.default_src_id in registry:
                 registry.default_src_id = session.default_src_id
 

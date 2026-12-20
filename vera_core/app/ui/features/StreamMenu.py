@@ -5,7 +5,8 @@ from trame.app.dev import remove_change_listeners
 from trame.widgets import html, vuetify
 from trame_server.core import Controller, State
 
-from vera_core.data.readers.rom_reciever import RomStream, StreamWindow, generate_stream_identifier
+from vera_core.data.readers.stream import DataStream, StreamWindow, generate_stream_identifier
+from vera_core.data.readers.stream_adapter import StreamAdapter
 from vera_core.data.registry import VeraDataRegistry
 
 from .DatasetPicker import refresh_src_tree
@@ -16,7 +17,7 @@ CONFIG_FILTER = "json"
 DEFAULT_HOST = "127.0.0.1"
 
 stream_menu_state_initialized = False
-streams: dict[str, RomStream] = {}
+streams: dict[str, DataStream] = {}
 
 
 def stream_src_ids(registry: VeraDataRegistry) -> list[str]:
@@ -85,7 +86,7 @@ def set_stream_label(state: State, src_id: str, label: str | None):
     state.stream_labels = labels
 
 
-def get_stream(src_id: str) -> RomStream | None:
+def get_stream(src_id: str) -> DataStream | None:
     """Live stream behind a source id, or None."""
     return streams.get(src_id)
 
@@ -96,6 +97,7 @@ def forget_stream(server, state: State, src_id: str) -> None:
     if stream is not None:
         stream.close()
     set_states_received(state, src_id, None)
+    set_stream_label(state, src_id, None)
     if state.ports_opened.pop(src_id, None) is None:
         return
     stream_full_id = generate_stream_identifier(src_id)
@@ -107,16 +109,22 @@ def forget_stream(server, state: State, src_id: str) -> None:
 
 
 def register_stream_menu_state_ctrl(
-    state: State, ctrl: Controller, registry: VeraDataRegistry, state_queue: StateQueue
+    state: State,
+    ctrl: Controller,
+    registry: VeraDataRegistry,
+    state_queue: StateQueue,
+    adapters: dict[str, type[StreamAdapter]],
 ):
     """
     Register trame state for stream menu
 
     state.show_stream_dialog : show flag for stream menu UI
+    state.stream_adapters : installed adapters, as items for the adapter selector
+    state.stream_adapter : name of the adapter for the stream being added
     state.stream_host : host of the data stream; empty means DEFAULT_HOST
     state.stream_port : state that stores the user selected port for the stream being added
-    state.stream_request_host : optional host for requests to the ROM; empty means the stream host
-    state.stream_request_port : optional port for requests to the ROM; empty means the stream port
+    state.stream_request_host : optional host for requests to the backend; empty means the stream host
+    state.stream_request_port : optional port for requests to the backend; empty means the adapter's default
     state.stream_config_path : optional path to a config file for the stream, set by the picker
     state.stream_config_name : file name of stream_config_path, for display
     state.stream_source_name : state that stores the user selected name for the stream being added
@@ -124,6 +132,10 @@ def register_stream_menu_state_ctrl(
     state.stream_connecting : state that is set to true while a stream has been added by user but not established connection yet
     """
     state.show_stream_dialog = False
+    state.stream_adapters = [
+        {"text": adapter.label or name, "value": name} for name, adapter in adapters.items()
+    ]
+    state.stream_adapter = next(iter(adapters), None)
     state.stream_host = ""
     state.stream_port = None
     state.stream_request_host = ""
@@ -166,7 +178,7 @@ def register_stream_menu_state_ctrl(
 
     def _make_stream_watcher(
         stream_source_name: str,
-        stream: RomStream,
+        stream: DataStream,
     ):
         stream_id = stream.stream_id
 
@@ -260,7 +272,17 @@ def register_stream_menu_state_ctrl(
         config_path=None,
         host=None,
         request_host=None,
+        adapter_name=None,
     ):
+        # Sessions saved before adapters were named use the only one installed.
+        if adapter_name is None and len(adapters) == 1:
+            adapter_name = next(iter(adapters))
+        if adapter_name not in adapters:
+            state.stream_error = (
+                f"Stream adapter '{adapter_name}' is not installed. "
+                f"Installed: {', '.join(adapters) or 'none'}."
+            )
+            return
         try:
             port = int(stream_port)
             request_port = _optional_port(request_port)
@@ -283,7 +305,8 @@ def register_stream_menu_state_ctrl(
             return
 
         try:
-            stream = RomStream(
+            stream = DataStream(
+                adapter=adapters[adapter_name](Path(config_path) if config_path else None),
                 port=port,
                 stream_id=stream_source_name,
                 host=host,
@@ -291,10 +314,9 @@ def register_stream_menu_state_ctrl(
                 queue=state_queue,
                 window=STREAM_WINDOW,
                 request_port=request_port,
-                config_path=config_path or None,
             )
-        except (OSError, ValueError) as e:  # unreadable or invalid config file
-            state.stream_error = f"Could not read config file: {e}"
+        except (OSError, ValueError) as e:  # missing, unreadable or invalid config file
+            state.stream_error = f"Could not set up the adapter: {e}"
             return
 
         # A connect still pending under this name is superseded: stop it.
@@ -309,6 +331,7 @@ def register_stream_menu_state_ctrl(
 
         streams[stream_source_name] = stream
         state.ports_opened[stream_source_name] = {
+            "adapter": adapter_name,
             "host": host,
             "stream_port": port,
             "request_host": request_host,
@@ -356,6 +379,16 @@ def build_stream_dialog(ctrl: Controller):
                         classes="mb-4",
                     )
 
+                    vuetify.VSelect(
+                        v_if=("stream_adapters.length > 1",),
+                        v_model=("stream_adapter",),
+                        items=("stream_adapters",),
+                        label="Adapter",
+                        hide_details=True,
+                        dense=True,
+                        classes="mb-4",
+                    )
+
                     with html.Div(classes="d-flex mb-4", style="gap: 16px;"):
                         vuetify.VTextField(
                             v_model=("stream_host",),
@@ -384,7 +417,7 @@ def build_stream_dialog(ctrl: Controller):
                         vuetify.VTextField(
                             v_model=("stream_request_port",),
                             label="Request port (optional)",
-                            placeholder="Same as port",
+                            placeholder="Adapter default",
                             type="number",
                             hide_details=True,
                             dense=True,
@@ -395,7 +428,7 @@ def build_stream_dialog(ctrl: Controller):
                             vuetify.VIcon("mdi-file-cog-outline", small=True, left=True)
                             html.Span("Config file")
                         html.Span(
-                            "{{ stream_config_name || 'None (optional)' }}",
+                            "{{ stream_config_name || 'None' }}",
                             title=("stream_config_path",),
                             classes="text-caption text--secondary text-truncate",
                         )
@@ -426,7 +459,7 @@ def build_stream_dialog(ctrl: Controller):
                     click=(
                         ctrl.connect_stream,
                         "[stream_port, stream_source_name, stream_request_port, stream_config_path,"
-                        " stream_host, stream_request_host]",
+                        " stream_host, stream_request_host, stream_adapter]",
                     ),
                     disabled=("!stream_port || !stream_source_name || stream_connecting",),
                 )

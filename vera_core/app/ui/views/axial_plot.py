@@ -12,6 +12,7 @@ from ..helpers import (
     decode_tokens,
     get_safe_idxs,
     is_non_active_view,
+    new_figure,
     slot_router,
 )
 
@@ -46,7 +47,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state.selected_layer = int(np.abs(mesh - points[0]["y"]).argmin())
 
     def create_line():
-        figure = go.Figure()
+        figure = new_figure(state["dark_mode"])
         vera_sources = []
         dataset_names = []
         all_indices = []
@@ -91,7 +92,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
         figure.update_layout(
             margin=dict(t=0, b=0, l=0, r=0),
-            template="plotly_dark" if state["dark_mode"] else "plotly",
             hovermode="y unified",
             showlegend=True,
             legend=dict(

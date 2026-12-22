@@ -26,7 +26,14 @@ from trame_client.widgets.core import AbstractElement
 
 from .ui.color_presets import rgb_points
 from .ui.features.StreamMenu import get_stream, stream_src_ids
-from .ui.helpers import get_safe_idxs, get_thresholds, get_time, is_non_active_view, slot_router
+from .ui.helpers import (
+    get_safe_idxs,
+    get_thresholds,
+    get_time,
+    is_non_active_view,
+    new_figure,
+    slot_router,
+)
 from .ui.views import empty
 from .ui.views.selection import point_label, ui_selection
 from .ui.views.time_plot import DATE_AXES, to_x
@@ -91,4 +98,5 @@ __all__ = [
     "to_x",
     "ui_selection",
     "volume_grid",
+    "new_figure",
 ]

@@ -4,6 +4,8 @@ import time
 from contextlib import contextmanager
 
 import numpy as np
+import plotly.graph_objects as go
+import plotly.io as pio
 from trame_server.core import State
 
 from vera_core.data.dtypes import NUM_NODES, VeraDtype
@@ -303,3 +305,11 @@ def slot_router(server, name: str, global_keys, on_active_state_change=True) -> 
             server.state, server.controller, global_keys, on_active_state_change, name
         )
     return _routers[key]
+
+
+def new_figure(dark: bool, *data) -> go.Figure:
+    """Figure themed through Plotly's default, which avoids a copy per figure."""
+    template = "plotly_dark" if dark else "plotly"
+    if pio.templates.default != template:  # setting it is slow too
+        pio.templates.default = template
+    return go.Figure(*data)

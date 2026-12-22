@@ -12,7 +12,7 @@ from vera_core.data.dtypes import VeraDim, VeraDtype, point_indices
 from vera_core.data.model import VeraDataSource, VeraOutState
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import decode_tokens, get_safe_idxs, is_non_active_view, slot_router
+from ..helpers import decode_tokens, get_safe_idxs, is_non_active_view, new_figure, slot_router
 from .selection import point_label, ui_selection
 
 SEP = "\x1f"
@@ -145,7 +145,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         return values
 
     def create_line():
-        figure = go.Figure()
+        figure = new_figure(state["dark_mode"])
         series_count = 0
         has_forecast = False
         axis = state[time_axis_key]
@@ -217,7 +217,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
 
         figure.update_layout(
             margin=dict(t=22, b=0, l=0, r=X_LABEL_OVERHANG_PX),
-            template="plotly_dark" if state["dark_mode"] else "plotly",
             hovermode="x unified",
             xaxis=dict(
                 automargin="height",

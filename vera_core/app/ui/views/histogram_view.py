@@ -6,7 +6,7 @@ from trame.widgets import html, plotly, vuetify
 from vera_core.data.dtypes import Surface, VeraDataset, VeraDtype
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view, slot_router
+from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view, new_figure, slot_router
 
 ALL_ASSEMBLIES, ASSEMBLY, PIN = "all_assemblies", "assembly", "pin"
 LAYER, ALL = "layer", "all"
@@ -105,7 +105,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     update_fn_name = f"update_histogram_{view_id}"
 
     def create_histogram():
-        figure = go.Figure()
+        figure = new_figure(state["dark_mode"])
         src_id = state[f"selected_src_id_{view_id}"]
         array_name = state[f"selected_array_{view_id}"]
         src = registry.get(src_id)
@@ -173,7 +173,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         figure.update_layout(
             barmode="overlay",
             margin=dict(t=10, b=0, l=0, r=0),
-            template="plotly_dark" if state["dark_mode"] else "plotly",
             xaxis_title=x_title,
             yaxis_title="Frequency (%)",
             showlegend=len(figure.data) > 1,

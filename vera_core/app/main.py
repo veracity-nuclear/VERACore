@@ -1,10 +1,12 @@
+import asyncio
 import os
 from functools import partial
 from multiprocessing import Queue
 from pathlib import Path
+from queue import Empty
 
 from trame.app import dev, get_server
-from trame.app.asynchronous import StateQueue, create_state_queue_monitor_task
+from trame.app.asynchronous import StateQueue, create_task
 from trame_server.core import Server
 
 from vera_core.version import __version__
@@ -16,6 +18,21 @@ from . import ui
 
 # The user can set this via an environment variable
 DATA_PATH_ENV_NAME = "VERA_CORE_DATA_PATH"
+
+
+async def _monitor_state_queue(server: Server, queue, delay: float = 0.05):
+    """Apply queued updates as one batch, then yield to the event loop."""
+    while True:
+        updates = {}
+        while not queue.empty():
+            try:
+                updates.update(queue.get_nowait())
+            except Empty:
+                break
+        if updates:
+            with server.state:
+                server.state.update(updates)
+        await asyncio.sleep(delay)
 
 
 def _reload(registry: VeraDataRegistry, state_queue: StateQueue, layout_file: str, frozen: bool):
@@ -128,7 +145,7 @@ def main(server: Server | None | str = None, **kwargs):
 
     @server.controller.add("on_server_ready")
     def start_stream(**kwargs):
-        create_state_queue_monitor_task(server, raw_queue, delay=0.05)
+        create_task(_monitor_state_queue(server, raw_queue))
         server.controller.run_launch_version_check()
 
     # Start server

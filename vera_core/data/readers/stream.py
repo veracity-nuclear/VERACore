@@ -213,8 +213,7 @@ def _data_receiver(stream: DataStream):
                 if stream.queue is not None:
                     if idx == 1:
                         stream.queue.update({stream.stream_id: True})
-                    if (idx - 1) % 3 == 0:
-                        stream.queue.update({f"{stream.stream_id}_state_count": idx})
+                    stream.queue.update({f"{stream.stream_id}_state_count": idx})
     except Exception as exc:
         stream.error = exc
         if stream.queue is not None:

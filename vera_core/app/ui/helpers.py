@@ -254,7 +254,9 @@ def profiled(label: str):
 class SlotRouter:
     """One state listener per view module, routing each change to the slots it affects."""
 
-    def __init__(self, state: State, ctrl, global_keys, on_active_state_change=True, name=""):
+    def __init__(
+        self, state: State, ctrl, global_keys, on_active_state_change=True, name="", draws=None
+    ):
         self._name = name
         self._state = state
         self._global_keys = frozenset(global_keys)
@@ -262,8 +264,12 @@ class SlotRouter:
         self._updates: dict = {}
         if self._global_keys:
             state.change(*self._global_keys)(self._on_change)
+        self._draws = on_active_state_change if draws is None else draws
+        self._stale: set = set()  # hidden cards that missed an update
         if on_active_state_change:
             ctrl.add(ACTIVE_STATE_EVENT)(self._update_all)
+        if self._draws:
+            state.change("current_page", "grid_layout")(self._run_stale)
 
     def add(self, view_id, update, slot_keys=()):
         """Register `update()` for view_id, run on global keys and on `slot_keys`."""
@@ -274,7 +280,26 @@ class SlotRouter:
         if new_keys:
             self._state.change(*new_keys)(self._on_change)
 
+    def _is_hidden(self, view_id):
+        """Whether the card is off the shown page. Loading cards always draw."""
+        if self._state[f"view_loading_{view_id}"]:
+            return False
+        page = self._state["current_page"]
+        return not any(
+            card["i"] == view_id and card.get("page", 0) == page
+            for card in self._state["grid_layout"]
+        )
+
+    def _run_stale(self, **_):
+        """Draw the cards that missed an update and are now shown."""
+        for view_id in list(self._stale):
+            self._run(view_id)
+
     def _run(self, view_id):
+        if self._draws and self._is_hidden(view_id):
+            self._stale.add(view_id)
+            return
+        self._stale.discard(view_id)
         with profiled(f"{self._name} view {view_id}"):
             self._updates[view_id]()
 
@@ -297,12 +322,17 @@ class SlotRouter:
 _routers: dict[tuple[int, str], SlotRouter] = {}
 
 
-def slot_router(server, name: str, global_keys, on_active_state_change=True) -> SlotRouter:
-    """The router for `name` on this server, created on first use."""
+def slot_router(
+    server, name: str, global_keys, on_active_state_change=True, draws=None
+) -> SlotRouter:
+    """The router for `name` on this server, created on first use.
+
+    draws: skip cards on hidden pages. Defaults to on_active_state_change.
+    """
     key = (id(server.state), name)
     if key not in _routers:
         _routers[key] = SlotRouter(
-            server.state, server.controller, global_keys, on_active_state_change, name
+            server.state, server.controller, global_keys, on_active_state_change, name, draws
         )
     return _routers[key]
 

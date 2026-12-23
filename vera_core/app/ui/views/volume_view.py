@@ -304,7 +304,7 @@ def _apply_crop(ctx, state, view_id):
 def _update_crop(server, view_id):
     state = server.state
     ctx = _views.get(view_id)
-    if ctx is None or not _is_active(state, view_id):
+    if ctx is None or not ctx["has_data"] or not _is_active(state, view_id):
         return
     _apply_crop(ctx, state, view_id)
     ctx["ren_win"].Render()
@@ -522,7 +522,7 @@ def _apply_color(ctx, state, view_id) -> bool:
 def _update_color(server, view_id):
     state = server.state
     ctx = _views.get(view_id)
-    if ctx is None or not _is_active(state, view_id):
+    if ctx is None or not ctx["has_data"] or not _is_active(state, view_id):
         return
     if not _apply_color(ctx, state, view_id):
         return
@@ -544,7 +544,7 @@ def _update_background(server, view_id):
     if ctx is None:
         return
     ctx["ren"].SetBackground(*bg_for_theme(state["dark_mode"]))
-    if _is_active(state, view_id):
+    if ctx["has_data"] and _is_active(state, view_id):
         ctx["ren_win"].Render()
         ctx["view_update"]()
 
@@ -615,9 +615,9 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             f"selected_src_id_{view_id}",
         ],
     )
-    slot_router(server, "volume_view_color", ["color_preset"], on_active_state_change=False).add(
-        view_id, lambda: _update_color(server, view_id), [f"color_range_{view_id}_0"]
-    )
+    slot_router(
+        server, "volume_view_color", ["color_preset"], on_active_state_change=False, draws=True
+    ).add(view_id, lambda: _update_color(server, view_id), [f"color_range_{view_id}_0"])
     slot_router(server, "volume_view_theme", ["dark_mode"], on_active_state_change=False).add(
         view_id, lambda: _update_background(server, view_id)
     )

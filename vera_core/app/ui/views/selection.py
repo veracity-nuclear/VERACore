@@ -35,8 +35,7 @@ def point_label(core: VeraOutCore, dtype: VeraDtype, selection: dict[VeraDim, in
     if VeraDim.GROUP in dims and VeraDim.GROUP in selection:
         where.append(f"Group {selection[VeraDim.GROUP] + 1}")
     if VeraDim.ASSEMBLY in dims:
-        assembly = selection[VeraDim.ASSEMBLY]
-        where.append(core.reduced_core_map_label(assembly, dtype.is_computational()))
+        where.append(core.assembly_label(selection[VeraDim.ASSEMBLY], dtype))
     if VeraDim.PIN_Y in dims:
         where.append(f"@({selection[VeraDim.PIN_X] + 1},{selection[VeraDim.PIN_Y] + 1})")
     if VeraDim.NODE in dims:

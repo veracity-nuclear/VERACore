@@ -19,7 +19,7 @@ from .vera_slices import (
 
 SPEC = DimSpec(
     requires=frozenset({VeraDim.ASSEMBLY}),
-    forbids=frozenset({VeraDim.SURFACE}),
+    forbids=frozenset({VeraDim.SURFACE, VeraDim.RADIAL_NODES}),
     exclude=frozenset({VeraDtype.CONTINOUS_DETECTOR}),
 )
 ALLOWED_DTYPES_: list[VeraDtype] = SPEC.allowed()
@@ -130,7 +130,7 @@ class CoreSlice(GroupedSlice):
     def create_core_slice(
         cls,
         vera_source: VeraDataSource,
-        dataset_name: str,
+        dataset_name: str | VeraDataset,
         z: int,
         state_idx: int | None = None,
         thresholds: Sequence[ThresholdCondition] = [],

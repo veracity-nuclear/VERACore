@@ -8,7 +8,14 @@ from vera_core.data.model import VeraDataSource
 from vera_core.data.registry import VeraDataRegistry
 from vera_core.widgets import vera
 
-from ..helpers import get_safe_idxs, get_thresholds, is_non_active_view, pick_group, set_info
+from ..helpers import (
+    get_safe_idxs,
+    get_thresholds,
+    is_non_active_view,
+    pick_group,
+    set_info,
+    slot_router,
+)
 from . import MAX_VIS_GROUPS
 from .save_image import register_photo_state
 
@@ -40,7 +47,7 @@ def option_for(view_id, axis):
 
 
 def build_axial_view(server, registry: VeraDataRegistry, view_id, axis):
-    state, ctrl = server.state, server.controller
+    state = server.state
     is_x = axis == "x"
 
     option = option_for(view_id, axis)
@@ -96,8 +103,7 @@ def build_axial_view(server, registry: VeraDataRegistry, view_id, axis):
         state.selected_layer = registry.src_axial_idx_to_global_idx(src_id, array_dtype, layer)
         state.selected_assembly_ij = {"i": assembly_i, "j": assembly_j}
 
-    @state.change("selected_layer")
-    def update_axial_selected_layer(**kwargs):
+    def update_axial_selected_layer():
         src_id = state[selected_src_key]
         array_dtype = registry.get_ds_dtype(src_id, state[selected_array_key])
         if array_dtype == VeraDtype.UNKNOWN:
@@ -106,18 +112,7 @@ def build_axial_view(server, registry: VeraDataRegistry, view_id, axis):
             src_id, array_dtype, state.selected_layer
         )
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        selected_group_key,
-        "selected_assembly_ij",
-        pin_key,
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "thresholds",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_axial_view(**kwargs):
+    def update_axial_view():
         if is_non_active_view(state, view_id, option):
             return
 
@@ -181,6 +176,21 @@ def build_axial_view(server, registry: VeraDataRegistry, view_id, axis):
 
         state[n_groups_key] = n_groups
         set_info(view_id, state, registry)
+
+    slot_router(
+        server, f"{axis}_axial_layer", ["selected_layer"], on_active_state_change=False
+    ).add(view_id, update_axial_selected_layer)
+    slot_router(server, f"{axis}_axial_view", ["selected_assembly_ij", pin_key, "thresholds"]).add(
+        view_id,
+        update_axial_view,
+        [
+            selected_array_key,
+            selected_src_key,
+            selected_group_key,
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; display: flex; flex-direction: row;"

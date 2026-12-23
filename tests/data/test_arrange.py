@@ -30,7 +30,7 @@ from vera_core.data.readers.mock import build_source
 from .conftest import make_source
 
 T = VeraDtype
-PY, PX, AX, AS, ND, GR, SF = (
+PY, PX, AX, AS, ND, GR, SF, RN = (
     VeraDim.PIN_Y,
     VeraDim.PIN_X,
     VeraDim.AXIAL,
@@ -38,11 +38,14 @@ PY, PX, AX, AS, ND, GR, SF = (
     VeraDim.NODE,
     VeraDim.GROUP,
     VeraDim.SURFACE,
+    VeraDim.RADIAL_NODES,
 )
 # Distinct within every dtype (checked by test_sizes_distinct_within_each_dtype).
-SIZES = {PY: 2, PX: 3, AX: 4, AS: 5, ND: 2, GR: 3, SF: 6}
+# GR shares dtypes with every other dim except RN (PIN_ENERGY, NODAL_SURFACE), so it
+# must differ from all of them.
+SIZES = {PY: 2, PX: 3, AX: 4, AS: 5, ND: 2, GR: 7, SF: 6, RN: 6}
 FIXED_SIZE = 2
-KWARG = {SF: "surface", GR: "group", ND: "node", AX: "axial", AS: "assembly"}
+KWARG = {SF: "surface", GR: "group", ND: "node", AX: "axial", AS: "assembly", RN: "radial_node"}
 ALL = list(VeraDtype)
 WITH_DIMS = [d for d in ALL if d.dim_axes]
 
@@ -546,7 +549,9 @@ def test_arrange_does_not_modify_source():
 
 
 # Small core, sizes distinct so no two layouts collide.
-CORE = dict(npiny=5, npinx=5, nax=7, nass=11, comp_nax=9, comp_nass=13, ndet=15, ndax=17)
+CORE = dict(
+    npiny=5, npinx=5, nax=7, nass=11, comp_nax=9, comp_nass=13, ndet=15, ndax=17, radial_nodes=19
+)
 
 
 def mapped_shapes():

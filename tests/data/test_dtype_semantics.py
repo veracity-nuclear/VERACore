@@ -26,7 +26,7 @@ from vera_core.data.dtypes import (
 
 T = VeraDtype
 FIXED = "fixed"  # an axis with no meaning, always indexed at 0
-PY, PX, AX, AS, ND, GR, SF = (
+PY, PX, AX, AS, ND, GR, SF, RN = (
     VeraDim.PIN_Y,
     VeraDim.PIN_X,
     VeraDim.AXIAL,
@@ -34,12 +34,16 @@ PY, PX, AX, AS, ND, GR, SF = (
     VeraDim.NODE,
     VeraDim.GROUP,
     VeraDim.SURFACE,
+    VeraDim.RADIAL_NODES,
 )
 
 # Physical axis order of every dtype.
 LAYOUT = {
     T.PIN: (PY, PX, AX, AS),
     T.COMP_PIN: (PY, PX, AX, AS),
+    T.PIN_ENERGY: (GR, PY, PX, AX, AS),
+    T.COMP_PIN_ENERGY: (GR, PY, PX, AX, AS),
+    T.PIN_RADIAL_NODES: (RN, FIXED, PY, PX, AX, AS),
     T.RADIAL: (PY, PX, AS),
     T.CHANNEL: (PY, PX, AX, AS),
     T.CHANNEL_RADIAL: (PY, PX, AS),
@@ -70,6 +74,9 @@ LAYOUT = {
 FLAGS = {
     T.PIN: {"fuel"},
     T.COMP_PIN: {"fuel", "comp"},
+    T.PIN_ENERGY: {"fuel"},
+    T.COMP_PIN_ENERGY: {"fuel", "comp"},
+    T.PIN_RADIAL_NODES: {"fuel"},
     T.RADIAL: {"fuel"},
     T.CHANNEL: {"channel"},
     T.CHANNEL_RADIAL: {"channel"},
@@ -127,8 +134,8 @@ def test_spec_tables_cover_every_dtype():
     assert set(LAYOUT) == set(ALL) == set(FLAGS)
 
 
-def test_there_are_25_distinct_dtypes():
-    assert len(ALL) == 25
+def test_there_are_28_distinct_dtypes():
+    assert len(ALL) == 28
 
 
 @pytest.mark.parametrize("dtype", ALL, ids=str)
@@ -236,7 +243,7 @@ def test_flag_dimension_invariants(dtype):
     if dtype.has_surface_dim():
         assert dtype.has_energy_group_dim()
     if dtype.has_energy_group_dim():
-        assert dtype.is_nodal() or dtype.is_assembly()
+        assert dtype.is_nodal() or dtype.is_assembly() or dtype.has_fuel_pins()
     if dtype.is_detector():
         assert dtype.is_assembly() and not dtype.is_computational()
 
@@ -260,6 +267,7 @@ def test_dim_values_are_lowercase_names():
 
 COMP_PAIRS = [
     (T.PIN, T.COMP_PIN),
+    (T.PIN_ENERGY, T.COMP_PIN_ENERGY),
     (T.NODAL, T.COMP_NODAL),
     (T.ASSEMBLY, T.COMP_ASSY),
     (T.NODAL_ENERGY, T.COMP_NODAL_ENERGY),
@@ -281,7 +289,7 @@ def test_every_comp_dtype_has_a_plain_variant():
 
 @pytest.mark.parametrize(
     "base, energy",
-    [(T.NODAL, T.NODAL_ENERGY), (T.ASSEMBLY, T.ASSY_ENERGY)],
+    [(T.NODAL, T.NODAL_ENERGY), (T.ASSEMBLY, T.ASSY_ENERGY), (T.PIN, T.PIN_ENERGY)],
     ids=str,
 )
 def test_energy_variant_prepends_group(base, energy):
@@ -337,7 +345,14 @@ def test_name_round_trips(dtype):
 
 
 FULL = slice(None)
-SLICE_KW = {SF: "surface_idx", GR: "group_idx", ND: "node_idx", AX: "axial_idx", AS: "assembly_id"}
+SLICE_KW = {
+    SF: "surface_idx",
+    GR: "group_idx",
+    ND: "node_idx",
+    AX: "axial_idx",
+    AS: "assembly_id",
+    RN: "radial_mode_idx",
+}
 
 
 def expected_slice(dtype, picks):
@@ -360,13 +375,13 @@ def test_make_slice_without_selectors_only_fixes_fixed_axes(dtype):
 
 @pytest.mark.parametrize("dtype", ALL, ids=str)
 def test_make_slice_with_every_selector(dtype):
-    picks = {PY: 11, PX: 12, AX: 13, AS: 14, ND: 15, GR: 16, SF: 17}
+    picks = {PY: 11, PX: 12, AX: 13, AS: 14, ND: 15, GR: 16, SF: 17, RN: 18}
     assert make_slice(dtype, **slice_kwargs(picks)) == expected_slice(dtype, picks)
 
 
 @pytest.mark.parametrize("dtype", ALL, ids=str)
 def test_make_slice_one_selector_at_a_time(dtype):
-    for dim in (AX, AS, ND, GR, SF):
+    for dim in (AX, AS, ND, GR, SF, RN):
         picks = {dim: 7}
         assert make_slice(dtype, **slice_kwargs(picks)) == expected_slice(dtype, picks), dim
 
@@ -380,7 +395,7 @@ def test_make_slice_method_matches_function(dtype):
 @pytest.mark.parametrize("dtype", ALL, ids=str)
 def test_make_slice_fully_indexes_to_a_scalar(dtype):
     data = np.zeros([2] * dtype.ndim)
-    picks = {PY: 1, PX: 1, AX: 1, AS: 1, ND: 1, GR: 1, SF: 1}
+    picks = {PY: 1, PX: 1, AX: 1, AS: 1, ND: 1, GR: 1, SF: 1, RN: 1}
     assert data[make_slice(dtype, **slice_kwargs(picks))].shape == ()
 
 
@@ -436,7 +451,9 @@ def test_info_ndim_is_not_an_init_argument():
 
 
 # Realistic, pairwise-distinct sizes so no two layouts can collide.
-CORE_SIZES = dict(npin=17, nax=49, nass=193, comp_nax=30, comp_nass=200, ndet=58, ndax=61)
+CORE_SIZES = dict(
+    npin=17, nax=49, nass=193, comp_nax=30, comp_nass=200, ndet=58, ndax=61, radial_modes=7
+)
 
 
 def canonical_shape(dtype, n_groups):
@@ -450,6 +467,7 @@ def canonical_shape(dtype, n_groups):
         ND: NUM_NODES,
         GR: n_groups,
         SF: NUM_DF,
+        RN: s["radial_modes"],
         FIXED: 1,
     }
     return tuple(size[axis] for axis in LAYOUT[dtype])
@@ -459,7 +477,15 @@ def canonical_shape(dtype, n_groups):
 def realistic_map():
     s = CORE_SIZES
     return build_core_dtypes(
-        s["npin"], s["npin"], s["nax"], s["nass"], s["comp_nax"], s["comp_nass"], s["ndet"], s["ndax"]
+        s["npin"],
+        s["npin"],
+        s["nax"],
+        s["nass"],
+        s["comp_nax"],
+        s["comp_nass"],
+        s["ndet"],
+        s["ndax"],
+        radial_nodes=s["radial_modes"],
     )
 
 

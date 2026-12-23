@@ -1,6 +1,11 @@
 import functools
+import os
+import time
+from contextlib import contextmanager
 
 import numpy as np
+import plotly.graph_objects as go
+import plotly.io as pio
 from trame_server.core import State
 
 from vera_core.data.dtypes import NUM_NODES, VeraDtype
@@ -62,7 +67,6 @@ def set_info(view_id, state: State, registry: VeraDataRegistry):
     j, i, layer, assy, src_id, ds_name, time, surface = indices
     vera_source = registry.get(src_id)
     dtype = vera_source.get_dataset_dtype(ds_name, state_idx=time)
-    is_comp = dtype.is_computational()
     axial_mesh = vera_source.core.get_axial_mesh_means(dataset_type=dtype)
     exposure = (
         vera_source.get_dataset("exposure", state_idx=time)
@@ -71,8 +75,8 @@ def set_info(view_id, state: State, registry: VeraDataRegistry):
     )
     state[f"label_info_{view_id}"] = {
         "Exposure": np.round(exposure[0], decimals=3) if exposure is not None else "not recorded",
-        "Assembly": vera_source.core.reduced_core_map_label(assy, is_comp),
-        "Layer": _layer_elevation(axial_mesh, layer),
+        "Assembly": vera_source.core.assembly_label(assy, dtype),
+        "Layer": _layer_elevation(axial_mesh, layer) if dtype.has_axial_dim() else None,
         "Pin_x": int(i),
         "Pin_y": int(j),
     }
@@ -224,3 +228,118 @@ def encode_tokens(triples):
 def get_multi_selected_src(state: State, view_id: int | str) -> list[tuple[str, str, int | None]]:
     """(src_id, dataset, group) per selection; group is 1-based, None = all."""
     return decode_tokens(state[f"multi_selected_{view_id}"])
+
+
+ACTIVE_STATE_EVENT = "on_vera_out_active_state_index_changed"
+
+# Set VERA_PROFILE_MS to log every view update slower than that many ms.
+_PROFILE_MS = float(os.getenv("VERA_PROFILE_MS", "-1"))
+
+
+@contextmanager
+def profiled(label: str):
+    """Log the block's duration when profiling is on and it is slow enough."""
+    if _PROFILE_MS < 0:
+        yield
+        return
+    start = time.perf_counter()
+    try:
+        yield
+    finally:
+        ms = (time.perf_counter() - start) * 1e3
+        if ms >= _PROFILE_MS:
+            print(f"[profile] {ms:8.1f} ms  {label}", flush=True)
+
+
+class SlotRouter:
+    """One state listener per view module, routing each change to the slots it affects."""
+
+    def __init__(
+        self, state: State, ctrl, global_keys, on_active_state_change=True, name="", draws=None
+    ):
+        self._name = name
+        self._state = state
+        self._global_keys = frozenset(global_keys)
+        self._slots_by_key: dict[str, list] = {}
+        self._updates: dict = {}
+        if self._global_keys:
+            state.change(*self._global_keys)(self._on_change)
+        self._draws = on_active_state_change if draws is None else draws
+        self._stale: set = set()  # hidden cards that missed an update
+        if on_active_state_change:
+            ctrl.add(ACTIVE_STATE_EVENT)(self._update_all)
+        if self._draws:
+            state.change("current_page", "grid_layout")(self._run_stale)
+
+    def add(self, view_id, update, slot_keys=()):
+        """Register `update()` for view_id, run on global keys and on `slot_keys`."""
+        self._updates[view_id] = update
+        new_keys = [key for key in slot_keys if key not in self._slots_by_key]
+        for key in slot_keys:
+            self._slots_by_key.setdefault(key, []).append(view_id)
+        if new_keys:
+            self._state.change(*new_keys)(self._on_change)
+
+    def _is_hidden(self, view_id):
+        """Whether the card is off the shown page. Loading cards always draw."""
+        if self._state[f"view_loading_{view_id}"]:
+            return False
+        page = self._state["current_page"]
+        return not any(
+            card["i"] == view_id and card.get("page", 0) == page
+            for card in self._state["grid_layout"]
+        )
+
+    def _run_stale(self, **_):
+        """Draw the cards that missed an update and are now shown."""
+        for view_id in list(self._stale):
+            self._run(view_id)
+
+    def _run(self, view_id):
+        if self._draws and self._is_hidden(view_id):
+            self._stale.add(view_id)
+            return
+        self._stale.discard(view_id)
+        with profiled(f"{self._name} view {view_id}"):
+            self._updates[view_id]()
+
+    def _update_all(self, **_):
+        for view_id in list(self._updates):
+            self._run(view_id)
+
+    def _on_change(self, **_):
+        modified = set(self._state.modified_keys)
+        if modified & self._global_keys:
+            self._update_all()
+            return
+        view_ids = {
+            vid for key in modified & self._slots_by_key.keys() for vid in self._slots_by_key[key]
+        }
+        for view_id in view_ids:
+            self._run(view_id)
+
+
+_routers: dict[tuple[int, str], SlotRouter] = {}
+
+
+def slot_router(
+    server, name: str, global_keys, on_active_state_change=True, draws=None
+) -> SlotRouter:
+    """The router for `name` on this server, created on first use.
+
+    draws: skip cards on hidden pages. Defaults to on_active_state_change.
+    """
+    key = (id(server.state), name)
+    if key not in _routers:
+        _routers[key] = SlotRouter(
+            server.state, server.controller, global_keys, on_active_state_change, name, draws
+        )
+    return _routers[key]
+
+
+def new_figure(dark: bool, *data) -> go.Figure:
+    """Figure themed through Plotly's default, which avoids a copy per figure."""
+    template = "plotly_dark" if dark else "plotly"
+    if pio.templates.default != template:  # setting it is slow too
+        pio.templates.default = template
+    return go.Figure(*data)

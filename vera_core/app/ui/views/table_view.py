@@ -6,7 +6,7 @@ from vera_core.data.dtypes import Surface, VeraDim, VeraDtype, point_indices
 from vera_core.data.model import VeraDataSource
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import get_safe_idxs, is_non_active_view
+from ..helpers import get_safe_idxs, is_non_active_view, slot_router
 from .selection import ui_selection
 
 
@@ -25,7 +25,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -37,19 +37,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state.setdefault(headers_key, [])
     state.setdefault(rows_key, [])
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        "selected_assembly_ij",
-        "selected_layer",
-        "selected_i",
-        "selected_j",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        "selected_surface",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_table(**kwargs):
+    def update_table():
         if is_non_active_view(state, view_id, option):
             return
         indices = get_safe_idxs(view_id, state, registry)
@@ -87,10 +75,9 @@ def initialize(server, registry: VeraDataRegistry, view_id):
             k: (float(f"{v:0.{sig_figs}g}") if isinstance(v, float) else v)
             for k, v in data_dict.items()
         }
-        is_comp = array_dtype.is_computational()
 
         axial_value = src.core.get_axial_mesh_means(dataset_type=array_dtype)[selected_layer]
-        assembly_label = src.core.reduced_core_map_label(selected_assembly, is_comp)
+        assembly_label = src.core.assembly_label(selected_assembly, array_dtype)
         pin_label = f"Pin ({selected_i + 1}, {selected_j + 1})"
         surface_label = f" {Surface(surface).str}"
         node_label = f"Node {selection[VeraDim.NODE] + 1}"
@@ -108,10 +95,20 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[headers_key] = headers
         state[rows_key] = rows
 
+    slot_router(
+        server,
+        "table_view",
+        ["selected_assembly_ij", "selected_layer", "selected_i", "selected_j", "selected_surface"],
+    ).add(
+        view_id,
+        update_table,
+        [selected_array_key, selected_src_key, f"grid_view_{view_id}", f"locked_{view_id}"],
+    )
+
     table_options = {
         "headers": (headers_key, []),
         "items": (rows_key, []),
-        "classes": "mt-n2",
+        "classes": ("frozen ? '' : 'mt-n2'",),
         "disable_sort": True,
         "dense": True,
         "disable_pagination": True,

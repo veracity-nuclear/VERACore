@@ -1,5 +1,29 @@
 <div class="container" style="width: 100%; height: 100%; overflow: hidden;">
-  <div :style="scaleStyle" style="position: relative; width: 100%; height: 100%;">
+  <!-- Drawn unscaled so stroke widths stay in screen px. -->
+  <svg
+    v-if="shaped"
+    :viewBox="shapeViewBox"
+    width="100%"
+    height="100%"
+    style="display: block;"
+    :class="{ busy, pointerCursor: !busy }"
+  >
+    <path
+      :d="shapePath"
+      :fill="colors[0]"
+      :stroke="shapeStroke.color"
+      :stroke-width="shapeStroke.width"
+      stroke-linejoin="round"
+      vector-effect="non-scaling-stroke"
+      @click="$emit('click', { i: 0, j: 0 })"
+      @mouseenter="hover(1, 1)"
+      @mouseleave="exit"
+    />
+    <text :style="shapeValueStyle" text-anchor="middle" dominant-baseline="central">
+      {{ toValue(1, 1) }}
+    </text>
+  </svg>
+  <div v-else :style="scaleStyle" style="position: relative; width: 100%; height: 100%;">
     <div
       :style="sizeStyle"
       style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);"

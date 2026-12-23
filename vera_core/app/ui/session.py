@@ -18,6 +18,8 @@ SESSION_GLOBAL_KEYS = [
     "max_layer",
     "thresholds",
     "color_preset",
+    "pages",
+    "current_page",
 ]
 
 SESSION_VERSION = 1
@@ -43,12 +45,14 @@ class ViewSession:
     crop_y: list = field(default_factory=lambda: [0.0, 1.0])
     crop_z: list = field(default_factory=lambda: [0.0, 1.0])
     camera: dict | None = None
+    selected_time_axis: str = "state_count"
+    time_axes: list[str] = field(default_factory=lambda: ["state_count"])
 
 
 @dataclass
 class Session:
     version: int
-    stream_ports: list[tuple[str, int]]
+    stream_ports: dict
     file_paths: dict[str, str]
     file_overrides: FileOverrides
     default_src_id: str | None
@@ -66,7 +70,9 @@ def recipe_sources(recipe) -> set:
     return set()
 
 
-def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list) -> Session:
+def build_session(
+    state: State, registry: "VeraDataRegistry", all_view_ids: list, frozen=False
+) -> Session:
     placed = state.grid_layout or []
     views = []
     vid_layouts = {entry["i"]: entry for entry in placed}
@@ -93,6 +99,8 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
                 crop_y=list(state[f"crop_y_{vid}"]),
                 crop_z=list(state[f"crop_z_{vid}"]),
                 camera=state[f"camera_{vid}"] if state.has(f"camera_{vid}") else None,
+                selected_time_axis=state[f"selected_time_axis_{vid}"],
+                time_axes=list(state[f"time_axes_{vid}"]),
             )
         )
 
@@ -103,11 +111,11 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
         if src_id not in open_ports
     }
     globals_ = {k: state[k] for k in SESSION_GLOBAL_KEYS if state.has(k)}
+    globals_["frozen"] = bool(frozen)
     recipes = state.derived_recipes if state.has("derived_recipes") else []
     all_recipes = state.recipes if state.has("recipes") else []
     recipes = [r for r in all_recipes if recipe_sources(r) <= set(file_paths)]
     file_overrides = state["file_overrides"]
-
     session = Session(
         version=SESSION_VERSION,
         file_paths=file_paths,
@@ -121,6 +129,8 @@ def build_session(state: State, registry: "VeraDataRegistry", all_view_ids: list
     return session
 
 
-def save_session(state, registry: VeraDataRegistry, all_view_ids: list, out_path: str):
-    session = build_session(state, registry, all_view_ids)
+def save_session(
+    state, registry: VeraDataRegistry, all_view_ids: list, out_path: str, frozen: bool = False
+):
+    session = build_session(state, registry, all_view_ids, frozen=frozen)
     Path(out_path).write_text(json.dumps(asdict(session), indent=2))

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vera-myplugin"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["vera-core>=2.1.0"]
+
+[project.entry-points."vera_core.views"]
+hello_view = "vera_myplugin.views.hello_view"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"vera_myplugin.widgets" = ["serve/*"]

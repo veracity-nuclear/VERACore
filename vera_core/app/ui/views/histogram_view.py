@@ -6,7 +6,7 @@ from trame.widgets import html, plotly, vuetify
 from vera_core.data.dtypes import Surface, VeraDataset, VeraDtype
 from vera_core.data.registry import VeraDataRegistry
 
-from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view
+from ..helpers import convert_ji_to_node, get_safe_idxs, is_non_active_view, new_figure, slot_router
 
 ALL_ASSEMBLIES, ASSEMBLY, PIN = "all_assemblies", "assembly", "pin"
 LAYER, ALL = "layer", "all"
@@ -105,7 +105,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     update_fn_name = f"update_histogram_{view_id}"
 
     def create_histogram():
-        figure = go.Figure()
+        figure = new_figure(state["dark_mode"])
         src_id = state[f"selected_src_id_{view_id}"]
         array_name = state[f"selected_array_{view_id}"]
         src = registry.get(src_id)
@@ -173,7 +173,6 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         figure.update_layout(
             barmode="overlay",
             margin=dict(t=10, b=0, l=0, r=0),
-            template="plotly_dark" if state["dark_mode"] else "plotly",
             xaxis_title=x_title,
             yaxis_title="Frequency (%)",
             showlegend=len(figure.data) > 1,
@@ -181,27 +180,36 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         )
         return figure
 
-    @state.change(
-        f"selected_array_{view_id}",
-        f"selected_src_id_{view_id}",
-        f"grid_view_{view_id}",
-        f"locked_{view_id}",
-        f"hist_radial_{view_id}",
-        f"hist_axial_{view_id}",
-        "selected_layer",
-        "selected_surface",
-        "selected_assembly_ij",
-        "selected_i",
-        "selected_j",
-        "dark_mode",
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def on_cell_change(**kwargs):
+    def on_cell_change():
         if is_non_active_view(state, view_id, option) or registry.default_src is None:
             return
         update_fn = getattr(ctrl, update_fn_name, None)
         if update_fn is not None:
             update_fn(create_histogram())
+
+    slot_router(
+        server,
+        "histogram",
+        [
+            "selected_layer",
+            "selected_surface",
+            "selected_assembly_ij",
+            "selected_i",
+            "selected_j",
+            "dark_mode",
+        ],
+    ).add(
+        view_id,
+        on_cell_change,
+        [
+            f"selected_array_{view_id}",
+            f"selected_src_id_{view_id}",
+            f"grid_view_{view_id}",
+            f"locked_{view_id}",
+            f"hist_radial_{view_id}",
+            f"hist_axial_{view_id}",
+        ],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "; ".join(

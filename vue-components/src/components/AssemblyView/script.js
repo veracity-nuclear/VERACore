@@ -6,6 +6,22 @@ import { fitFontSize, formatValue } from '../../utils/format';
 const LABEL_MAX_SIZE = 12;
 const LABEL_WIDTH = 26;
 
+const SHAPED = ['hexagon', 'cylinder'];
+const SHAPE_R = 38; // hexagon circumradius
+const SHAPE_HALF_HEIGHT = (SHAPE_R * Math.sqrt(3)) / 2; // also the cylinder radius
+const SHAPE_VIEWBOX = '-40 -40 80 80';
+const SHAPE_LABEL_MAX_SIZE = 7;
+const SHAPE_HALO = 0.15;
+const HEX_PATH = (() => {
+  const r = SHAPE_R;
+  const h = SHAPE_HALF_HEIGHT;
+  return `M${-r},0L${-r / 2},${-h}L${r / 2},${-h}L${r},0L${r / 2},${h}L${-r / 2},${h}Z`;
+})();
+const CIRCLE_PATH = (() => {
+  const r = SHAPE_HALF_HEIGHT;
+  return `M${-r},0A${r},${r} 0 1 0 ${r},0A${r},${r} 0 1 0 ${-r},0Z`;
+})();
+
 export default {
   name: 'VeraAssembly',
   props: {
@@ -44,6 +60,11 @@ export default {
     decimals: {
       type: Number,
       default: 2,
+    },
+    // 'rectangular', 'hexagon' or 'cylinder'.
+    assemblyShape: {
+      type: String,
+      default: 'rectangular',
     },
   },
   watch: {
@@ -84,6 +105,38 @@ export default {
   computed: {
     sideCount() {
       return Math.sqrt(this.value.length);
+    },
+    // Pin lattices stay square; only a single value takes the assembly's shape.
+    shaped() {
+      return SHAPED.includes(this.assemblyShape) && this.value.length === 1;
+    },
+    shapeViewBox() {
+      return SHAPE_VIEWBOX;
+    },
+    shapePath() {
+      return this.assemblyShape === 'cylinder' ? CIRCLE_PATH : HEX_PATH;
+    },
+    shapeStroke() {
+      const active = this.activeI === 1 && this.activeJ === 1;
+      if (!active) {
+        return { color: this.dark ? '#555' : '#bdbdbd', width: 1 };
+      }
+      return {
+        color: this.activeStyle.outlineColor || (this.dark ? 'white' : 'black'),
+        width: 3,
+      };
+    },
+    shapeValueStyle() {
+      const size = fitFontSize(this.toValue(1, 1), SHAPE_LABEL_MAX_SIZE, SHAPE_R);
+      return {
+        fontSize: `${size.toFixed(1)}px`,
+        fill: 'black',
+        stroke: 'rgba(255,255,255,0.7)',
+        strokeWidth: `${(size * SHAPE_HALO).toFixed(2)}px`,
+        strokeLinejoin: 'round',
+        paintOrder: 'stroke',
+        pointerEvents: 'none',
+      };
     },
   },
   created() {

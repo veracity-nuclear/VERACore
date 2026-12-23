@@ -1,5 +1,6 @@
 import math
 import os
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from contextlib import redirect_stdout
@@ -105,6 +106,13 @@ class DatasetSource(ABC):
     def has(self, name: str) -> bool:
         return self.shape(name) is not None
 
+    def forecasts(self, name: str) -> tuple[float, np.ndarray] | None:
+        """Forecast continuing the scalar series `name`, or None.
+
+        Returns (t0_us, points), points being (n, 2): seconds after t0, value.
+        """
+        return None
+
 
 class DatasetStore:
     """Lazily exposes a source's datasets, caching reads on request.
@@ -205,6 +213,23 @@ def _nearest_nonzero_ij(array, j, i):
     return int(nj), int(ni)
 
 
+ASSEMBLY_SHAPES = ("rectangular", "hexagon", "cylinder")
+DEFAULT_ASSEMBLY_SHAPE = "rectangular"
+
+
+def _read_assembly_shape(raw) -> str:
+    """The /CORE/assembly_shape string, or rectangular when absent or unknown."""
+    values = np.asarray(raw).ravel() if raw is not None else ()
+    if len(values) == 0:
+        return DEFAULT_ASSEMBLY_SHAPE
+    value = values[0]
+    shape = (value.decode() if isinstance(value, bytes) else str(value)).strip().lower()
+    if shape not in ASSEMBLY_SHAPES:
+        print(f"[Warning] unknown assembly_shape {shape!r}, using {DEFAULT_ASSEMBLY_SHAPE}")
+        return DEFAULT_ASSEMBLY_SHAPE
+    return shape
+
+
 FALLBACK_AXIAL_MESH = np.array([0, 20, 40, 60])
 DEFAULT_AXIAL_MESH_STEP = 10
 DEFAULT_PIN_PITCH = 1.26  # cm
@@ -266,9 +291,14 @@ class VeraOutCore(DatasetStore):
         if self.core_sym is None:
             print("[Warning] core_sym not found in source, will try to infer from core map")
         self.pin_volumes = self.get("pin_volumes")
+        radial_nodes = self.get("radial_modes")
+        self.radial_nodes = int(radial_nodes[0]) if radial_nodes is not None else None
         aspect_ratio = self.get("aspect_ratio")
         self.aspect_ratio = aspect_ratio[0] if aspect_ratio is not None else 1
+        self.assembly_shape = _read_assembly_shape(self.get("assembly_shape"))
         self.axial_mesh = self.get("axial_mesh")
+        names = self.get("assembly_name_map")
+        self.assembly_name_map = None if names is None else np.asarray(names).astype(str)
         self._determine_core_shape(self.core_map, overrides)
         self._check_missing()
         if not self.has_axial_mesh():
@@ -299,6 +329,7 @@ class VeraOutCore(DatasetStore):
             ndet=self.ndet,
             ndax=self.ndax,
             continous_det=self.is_continous_detector,
+            radial_nodes=self.radial_nodes,
         )
         self._compute_reduced_core_maps()
         self._determine_core_labels()
@@ -398,16 +429,12 @@ class VeraOutCore(DatasetStore):
                 "Could not find computational axial_mesh, unable to determine computational core shape"
             )
             return
-        self.comp_core_map = self.get("computational_core_map")
-        self.comp_nass = int(
-            np.count_nonzero(np.unique(self.comp_core_map[~np.isnan(self.comp_core_map)]))
-        )
+        self.comp_core_map = np.nan_to_num(self.get("computational_core_map"), nan=0)
+        self.comp_assembly_shape = _read_assembly_shape(self.get("computational_assembly_shape"))
+        self.comp_nass = int(np.count_nonzero(np.unique(self.comp_core_map)))
         self.comp_axial_mesh = comp_axial_mesh
         self.comp_nax = len(self.comp_axial_mesh) - 1
-        self.comp_core_map[np.isnan(self.comp_core_map)] = 0
-        self._is_comp_rolled = np.count_nonzero(self.comp_core_map) == np.count_nonzero(
-            np.unique(self.comp_core_map)
-        )
+        self._is_comp_rolled = np.count_nonzero(self.comp_core_map) == self.comp_nass
 
     def _determine_detectors(self, n_points=500):
         self.detector_map = None
@@ -453,6 +480,8 @@ class VeraOutCore(DatasetStore):
                 self.comp_map_start_index = start_w
             if self.detector_map is not None:
                 self.detector_map = self.detector_map[start_w:, start_h:]
+            if self.assembly_name_map is not None:
+                self.assembly_name_map = self.assembly_name_map[start_w:, start_h:]
         else:
             raise Exception(f"Unhandled symmetry: {sym}")
 
@@ -655,6 +684,20 @@ class VeraOutCore(DatasetStore):
         else:
             raise RuntimeError(f"Could not find axial mesh means for dataset of type {str(dtype)}")
 
+    def get_assembly_shape(
+        self,
+        dataset: VeraDataset | None = None,
+        dataset_type: VeraDtype = VeraDtype.UNKNOWN,
+    ):
+        """get corresponding assembly shape for `dataset`"""
+        dtype = dataset.dataset_type if dataset is not None else dataset_type
+        if dtype.is_computational() and self.has_comp_core():
+            return self.comp_assembly_shape
+        elif dtype != VeraDtype.UNKNOWN:
+            return self.assembly_shape
+        else:
+            raise RuntimeError(f"Could not find assembly shape for dataset of type {str(dtype)}")
+
     def row_assembly_indices(self, assembly_idx, is_comp=False, is_detector=False) -> np.ndarray:
         """Get indices of all assemblies in the same row as this assembly"""
         # The core map and reduced core map use 1-based indexing
@@ -736,6 +779,33 @@ class VeraOutCore(DatasetStore):
             else self.comp_core_map_column_labels[i]
         )
         return labels
+
+    def _names_for(self, dtype: VeraDtype) -> np.ndarray | None:
+        """assembly_name_map when it lines up with dtype's map, else None."""
+        names = self.assembly_name_map
+        if names is None or dtype.is_computational() or dtype.is_detector():
+            return None
+        if names.shape != self.reduced_core_map.shape:
+            return None
+        return names
+
+    def assembly_names(self, dtype: VeraDtype) -> list[list[str]]:
+        """Names laid out like reduced_core_map, or [] when they do not apply."""
+        names = self._names_for(dtype)
+        return [] if names is None else names.tolist()
+
+    def assembly_label(self, assembly_idx: int, dtype: VeraDtype) -> str:
+        """The assembly's name when the map provides one, else its column-row label."""
+        names = self._names_for(dtype)
+        if names is not None:
+            i, j = self.reduced_core_map_ij(assembly_idx)
+            if names[j, i]:
+                return str(names[j, i])
+        return self.reduced_core_map_label(assembly_idx, dtype.is_computational())
+
+    def has_assembly_names(self, dtype: VeraDtype) -> bool:
+        """True when assembly_name_map lines up with dtype's map."""
+        return self._names_for(dtype) is not None
 
 
 class VeraOutState(DatasetStore):
@@ -856,6 +926,8 @@ class VeraDataSource:
                 self.vera_calculator = None
         self._core = core
         self._states = states
+        self._lock = threading.Lock()
+        self._first_state_number = 0
         self._time_axes_dirty = True
         self.active_state_index = max(0, min(active_state_idx, len(self._states) - 1))
         self._determine_time_axes()
@@ -865,25 +937,20 @@ class VeraDataSource:
 
     def _sample_time_axis_value(self, state, name):
         sampler = getattr(state.source, "sample", None)
-
-        if sampler is not None:
-            value = sampler(name, ())
-        else:
+        value = sampler(name, ()) if sampler is not None else None
+        if value is None:
             dataset = state.get(name)
             value = dataset.item() if dataset is not None else None
-
-        if value is None:
-            return None
-
-        return np.asarray(value).item()
+        return None if value is None else np.asarray(value).item()
 
     def _determine_time_axes(self):
         """
         Determine time-axis names from the first state.
         NOTE this relies on the assumption that all states contains same time dataset
         """
+        start = self._first_state_number
         self._time_axes = {
-            "state_count": list(range(len(self._states))),
+            "state_count": list(range(start, start + len(self._states))),
         }
 
         if not self._states:
@@ -901,6 +968,15 @@ class VeraDataSource:
 
     def time_axes(self):
         return self._time_axes
+
+    @property
+    def lock(self) -> threading.Lock:
+        return self._lock
+
+    @property
+    def first_state_number(self) -> int:
+        """number of states drop_front has discarded."""
+        return self._first_state_number
 
     @property
     def provenance(self) -> str:
@@ -969,31 +1045,57 @@ class VeraDataSource:
             self.active_state.cache_all()
 
     def add_state(self, state):
-        """
-        Add one state.
-        Assumes it has the same time axes as the existing states.
-        """
-        self._states.append(state)
-        self._time_axes["state_count"].append(len(self._states) - 1)
-        if len(self._states) == 1:
-            self._determine_time_axes()
-            self.active_state_index = 0
-            return
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values.append(self._sample_time_axis_value(state, name))
+        """Add one state. Assumes it has the same time axes as the existing states."""
+        with self._lock:
+            self._states.append(state)
+            if len(self._states) == 1:
+                self._determine_time_axes()
+                self.active_state_index = 0
+                return
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    values.append(self._first_state_number + len(self._states) - 1)
+                else:
+                    values.append(self._sample_time_axis_value(state, name))
 
     def replace_state(self, idx, state):
         """
         Replace one state.
-        Assumes the replacement has the same time axes.
+        Assumes the replacement has the same time axes, except when it is the
+        only state:
         """
-        self._states[idx] = state
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values[idx] = self._sample_time_axis_value(state, name)
+        with self._lock:
+            self._states[idx] = state
+            if len(self._states) == 1:
+                self._determine_time_axes()
+                return
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    continue
+                values[idx] = self._sample_time_axis_value(state, name)
+
+    def drop_front(self, count: int) -> int:
+        """
+        Discard the oldest `count` states.
+
+        Every remaining state's index falls by the number dropped, and
+        first_state_number rises by it.
+
+        Returns the number of states dropped.
+        """
+        with self._lock:
+            count = max(0, min(count, len(self._states) - 1))
+            if count == 0:
+                return 0
+            del self._states[:count]
+            for values in self._time_axes.values():
+                del values[:count]
+            self._first_state_number += count
+            old_active = self._active_state_index
+            self._active_state_index = max(old_active - count, 0)
+            if self._state_caching and old_active < count:
+                self.active_state.cache_all()
+            return count
 
     def remove_state(self, idx):
         """
@@ -1001,23 +1103,23 @@ class VeraDataSource:
         Removing a state cannot change which time axes exist unless this was
         the final state. (Again assuming all states had uniform time dataset headers)
         """
-        removed = self._states.pop(idx)
-        if self.active_state_index >= len(self._states):
-            self.active_state_index = max(0, len(self._states) - 1)
-        if not self._states:
-            self._time_axes = {
-                "state_count": [],
-            }
+        with self._lock:
+            removed = self._states.pop(idx)
+            if self.active_state_index >= len(self._states):
+                self.active_state_index = max(0, len(self._states) - 1)
+            if not self._states:
+                self._time_axes = {
+                    "state_count": [],
+                }
+                return removed
+            for name, values in self._time_axes.items():
+                if name == "state_count":
+                    continue
+                values.pop(idx)
+
+            self._time_axes["state_count"].pop()
+
             return removed
-        for name, values in self._time_axes.items():
-            if name == "state_count":
-                continue
-            values.pop(idx)
-
-        # state_count is always [0, 1, ..., N - 1].
-        self._time_axes["state_count"].pop()
-
-        return removed
 
     def add_new_diff_dataset(
         self,

@@ -14,7 +14,7 @@ class CoreOverride(TypedDict, total=False):
 type FileOverrides = dict[str, CoreOverride]
 
 MIN_NUM_GROUPS = 2
-MAX_NUM_GROUPS = 51
+MAX_NUM_GROUPS = 52
 NUM_DF = 6
 NUM_NODES = 4
 LATERAL_SURFACES = slice(0, 4)
@@ -28,6 +28,7 @@ class VeraDim(StrEnum):
     NODE = "node"
     GROUP = "group"
     SURFACE = "surface"
+    RADIAL_NODES = "radial_nodes"
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class _Info:
     surface: bool = False
     channel: bool = False
     detector: bool = False
+    radial_modes_idx: int | None = None
 
     # Physical axes that have no semantic meaning and are always fixed.
     # Maps axis -> required index.
@@ -60,6 +62,7 @@ class _Info:
             "group_idx": self.group_idx,
             "node_dim_idx": self.node_dim_idx,
             "surface_idx": self.surface_idx,
+            "radial_modes_idx": self.radial_modes_idx,
         }
 
         for axis in self.fixed_idxs:
@@ -149,6 +152,9 @@ class VeraDtype(Enum):
     NODAL_ENERGY = 23
     NODAL_SURFACE = 24
     ASSY_SURFACE = 26
+    PIN_ENERGY = 27
+    COMP_PIN_ENERGY = 28
+    PIN_RADIAL_NODES = 29
 
     def __str__(self):
         return self.name
@@ -256,6 +262,7 @@ class VeraDtype(Enum):
         pin_idxs: tuple[int, int] | None = None,
         axial_idx: int | None = None,
         assembly_id: int | None = None,
+        radial_mode_idx: int | None = None,
     ) -> tuple[int | slice, ...]:
         return make_slice(
             self,
@@ -265,6 +272,7 @@ class VeraDtype(Enum):
             pin_idxs=pin_idxs,
             axial_idx=axial_idx,
             assembly_id=assembly_id,
+            radial_mode_idx=radial_mode_idx,
         )
 
     @property
@@ -293,12 +301,34 @@ class VeraDtype(Enum):
         if info.surface_idx is not None:
             axes[VeraDim.SURFACE] = info.surface_idx
 
+        if info.radial_modes_idx is not None:
+            axes[VeraDim.RADIAL_NODES] = info.radial_modes_idx
+
         return axes
 
 
 # per-dtype facts
 _INFO = {
     VeraDtype.PIN: _Info(pin_idxs=(0, 1), axial_idx=2, assembly_id_idx=3, fuel_pin=True),
+    VeraDtype.PIN_ENERGY: _Info(
+        group_idx=0, pin_idxs=(1, 2), axial_idx=3, assembly_id_idx=4, fuel_pin=True
+    ),
+    VeraDtype.PIN_RADIAL_NODES: _Info(
+        radial_modes_idx=0,
+        fixed_idxs={1: 0},
+        pin_idxs=(2, 3),
+        axial_idx=4,
+        assembly_id_idx=5,
+        fuel_pin=True,
+    ),
+    VeraDtype.COMP_PIN_ENERGY: _Info(
+        group_idx=0,
+        pin_idxs=(1, 2),
+        axial_idx=3,
+        assembly_id_idx=4,
+        fuel_pin=True,
+        computational=True,
+    ),
     VeraDtype.ASSEMBLY: _Info(fixed_idxs={0: 0}, axial_idx=1, assembly_id_idx=2, assembly=True),
     VeraDtype.AXIAL: _Info(axial_idx=0),
     VeraDtype.NODAL: _Info(node_dim_idx=0, axial_idx=1, assembly_id_idx=2, nodal=True),
@@ -402,6 +432,7 @@ def make_slice(
     pin_idxs: tuple[int, int] | None = None,
     axial_idx: int | None = None,
     assembly_id: int | None = None,
+    radial_mode_idx: int | None = None,
 ) -> tuple[int | slice, ...]:
     result = [slice(None)] * vdtype.ndim
 
@@ -414,6 +445,7 @@ def make_slice(
         (vdtype._info.node_dim_idx, node_idx),
         (vdtype._info.axial_idx, axial_idx),
         (vdtype._info.assembly_id_idx, assembly_id),
+        (vdtype._info.radial_modes_idx, radial_mode_idx),
     ]
 
     for dim, value in dims:
@@ -576,6 +608,7 @@ class VeraDataset(np.ndarray):
             pin_idxs=pin_idxs,
             axial_idx=selected.get(VeraDim.AXIAL),
             assembly_id=selected.get(VeraDim.ASSEMBLY),
+            radial_mode_idx=selected.get(VeraDim.RADIAL_NODES),
         )
         selection = self[slice_]
         if not isinstance(selection, VeraDataset):
@@ -597,6 +630,7 @@ class VeraDataset(np.ndarray):
         pin: tuple[int, int] | None = None,
         axial: int | None = None,
         assembly: int | None = None,
+        radial_node: int | None = None,
     ) -> list["VeraDataset"]:
         """
         Select, reorder, and split a dataset using semantic dimensions.
@@ -704,6 +738,7 @@ class VeraDataset(np.ndarray):
             VeraDim.NODE: node,
             VeraDim.AXIAL: axial,
             VeraDim.ASSEMBLY: assembly,
+            VeraDim.RADIAL_NODES: radial_node,
         }
 
         if pin is not None:
@@ -817,6 +852,7 @@ def build_core_dtypes(
     ndet: int | None = None,
     ndax: int | None = None,
     continous_det: int | None = None,
+    radial_nodes: int | None = None,
 ) -> dict[tuple[int, ...], VeraDtype]:
     """Creates and returns a dict mapping dataset shapes to dataset identifier (enums)"""
     shape_to_dtype = {}
@@ -855,6 +891,14 @@ def build_core_dtypes(
             (npiny, npinx, nass): VeraDtype.RADIAL,
             (npiny + 1, npinx + 1, nass): VeraDtype.CHANNEL_RADIAL,
         }
+        for n_groups in range(MIN_NUM_GROUPS, MAX_NUM_GROUPS + 1):
+            shape_to_dtype |= {
+                (n_groups, npiny, npinx, nax, nass): VeraDtype.PIN_ENERGY,
+            }
+        if radial_nodes:
+            shape_to_dtype |= {
+                (radial_nodes, 1, npiny, npinx, nax, nass): VeraDtype.PIN_RADIAL_NODES
+            }
     if comp_nax and comp_nass and (comp_nax != nax or comp_nass != nass):
         shape_to_dtype |= {
             (npiny, npinx, comp_nax, comp_nass): VeraDtype.COMP_PIN,
@@ -867,6 +911,7 @@ def build_core_dtypes(
                 (NUM_DF, n_groups, 1, comp_nax, comp_nass): VeraDtype.COMP_ASSY_SURFACE,
                 (n_groups, NUM_NODES, comp_nax, comp_nass): VeraDtype.COMP_NODAL_ENERGY,
                 (NUM_DF, n_groups, NUM_NODES, comp_nax, comp_nass): VeraDtype.COMP_NODAL_SURFACE,
+                (n_groups, npiny, npinx, comp_nax, comp_nass): VeraDtype.COMP_PIN_ENERGY,
             }
     return shape_to_dtype
 

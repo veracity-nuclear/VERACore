@@ -381,7 +381,18 @@ export default {
       return this.yBounds.length >= 2 && this.yBounds.length === this.yEdges.length;
     },
     visibleColumns() {
-      return decimate(centersOf(this.xEdges), this.xLabelGap);
+      const centers = centersOf(this.xEdges);
+      const labeled = [];
+      for (let i = 0; i < this.columnCount; i += 1) {
+        const label = this.xLabels[i];
+        if (label != null && label !== '') {
+          labeled.push(i);
+        }
+      }
+      return decimate(
+        labeled.map((i) => centers[i]),
+        this.xLabelGap
+      ).map((k) => labeled[k]);
     },
     visibleRows() {
       if (this.useTicks) {

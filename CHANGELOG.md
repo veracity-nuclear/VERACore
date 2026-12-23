@@ -117,3 +117,10 @@ This version fixes a bug that caused the refresh file button to error out.
 This version enables core property overrides from the command line
 
 [2.0.12]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.0.12
+
+## [2.1.0] - 2026-11-24
+
+This version adds plugins, so a user can make their own custom views to work with VeraCore. Other changes include stream source optimization
+and general performance increases.
+
+[2.1.0]: https://github.com/veracity-nuclear/VERACore/releases/tag/v2.1.0

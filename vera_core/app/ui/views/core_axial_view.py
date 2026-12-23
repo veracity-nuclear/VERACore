@@ -6,7 +6,7 @@ from vera_core.data.dtypes import VeraDtype
 from vera_core.data.registry import VeraDataRegistry
 from vera_core.widgets import vera
 
-from ..helpers import get_time, is_non_active_view
+from ..helpers import get_time, is_non_active_view, slot_router
 
 ALLOWED_DTYPES = [
     VeraDtype.ASSEMBLY,
@@ -104,7 +104,7 @@ def option_for(view_id):
 
 
 def initialize(server, registry: VeraDataRegistry, view_id):
-    state, ctrl = server.state, server.controller
+    state = server.state
 
     option = option_for(view_id)
     state[f"grid_options_{view_id}"] = state[f"grid_options_{view_id}"] + [option]
@@ -127,15 +127,7 @@ def initialize(server, registry: VeraDataRegistry, view_id):
     state.setdefault(mesh_key, {"kind": "line", "y": []})
     state.setdefault(aspect_ratio_key, 1)
 
-    @state.change(
-        selected_array_key,
-        selected_src_key,
-        "selected_layer",
-        f"grid_view_{view_id}",
-        lock_flag,
-    )
-    @ctrl.add("on_vera_out_active_state_index_changed")
-    def update_core_axial(**kwargs):
+    def update_core_axial():
         if is_non_active_view(state, view_id, option):
             return
         src = registry.get(state[selected_src_key])
@@ -184,6 +176,12 @@ def initialize(server, registry: VeraDataRegistry, view_id):
         state[xrange_key] = _finite_range(data)
         state[yrange_key] = _finite_range(mesh)
         state[aspect_ratio_key] = float(src.core.aspect_ratio)
+
+    slot_router(server, "core_axial_view", ["selected_layer"]).add(
+        view_id,
+        update_core_axial,
+        [selected_array_key, selected_src_key, f"grid_view_{view_id}", lock_flag],
+    )
 
     with DivLayout(server, template_name=option["name"]) as layout:
         layout.root.style = "height: 100%; display: flex; flex-direction: row;"

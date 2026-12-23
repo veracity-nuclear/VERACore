@@ -1,11 +1,13 @@
 <div style="position: relative; width: 100%; height: 100%; overflow: hidden;">
   <div :style="frameStyle">
-    <div v-for="i in coreWidth" :key="'x' + i" :style="xLabelStyle(i - 1)">
-      {{ xLabels[i - 1] }}
-    </div>
-    <div v-for="j in coreHeight" :key="'y' + j" :style="yLabelStyle(j - 1)">
-      {{ yLabels[j - 1] }}
-    </div>
+    <template v-if="!hasNames">
+      <div v-for="i in coreWidth" :key="'x' + i" :style="xLabelStyle(i - 1)">
+        {{ xLabels[i - 1] }}
+      </div>
+      <div v-for="j in coreHeight" :key="'y' + j" :style="yLabelStyle(j - 1)">
+        {{ yLabels[j - 1] }}
+      </div>
+    </template>
     <div
       :style="dataStyle"
       :class="{ busy, pointerCursor: !busy && overFilled }"
@@ -13,12 +15,30 @@
       @mousemove="onHover"
       @mouseleave="exit"
     >
-      <img v-if="core.url" :src="core.url" :style="imageStyle" />
-      <div :style="gridStyle"></div>
+      <template v-if="!hex">
+        <img v-if="core.url" :src="core.url" :style="imageStyle" />
+        <div :style="gridStyle"></div>
+      </template>
+      <template v-else>
+        <svg :style="outlineStyle">
+          <path v-for="cell in hexCells" :key="cell.key" :d="cell.path" :fill="cell.fill" />
+          <path :d="outline.d" fill="none" :stroke="outline.color" :stroke-width="outline.width" />
+          <path
+            v-if="hexHighlight"
+            :d="hexHighlight.d"
+            fill="none"
+            :stroke="hexHighlight.color"
+            :stroke-width="hexHighlight.width"
+          />
+        </svg>
+      </template>
       <div v-for="label in cellLabels" :key="label.key" :style="label.style">
         {{ label.text }}
       </div>
-      <div :style="highlightStyle"></div>
+      <div v-for="name in nameLabels" :key="name.key" :style="name.style">
+        {{ name.text }}
+      </div>
+      <div v-if="!hex" :style="highlightStyle"></div>
     </div>
   </div>
 

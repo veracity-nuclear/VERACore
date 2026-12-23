@@ -1,10 +1,12 @@
+import asyncio
 import os
 from functools import partial
 from multiprocessing import Queue
 from pathlib import Path
+from queue import Empty
 
 from trame.app import dev, get_server
-from trame.app.asynchronous import StateQueue, create_state_queue_monitor_task
+from trame.app.asynchronous import StateQueue, create_task
 from trame_server.core import Server
 
 from vera_core.version import __version__
@@ -18,12 +20,27 @@ from . import ui
 DATA_PATH_ENV_NAME = "VERA_CORE_DATA_PATH"
 
 
-def _reload(registry: VeraDataRegistry, state_queue: StateQueue):
+async def _monitor_state_queue(server: Server, queue, delay: float = 0.05):
+    """Apply queued updates as one batch, then yield to the event loop."""
+    while True:
+        updates = {}
+        while not queue.empty():
+            try:
+                updates.update(queue.get_nowait())
+            except Empty:
+                break
+        if updates:
+            with server.state:
+                server.state.update(updates)
+        await asyncio.sleep(delay)
+
+
+def _reload(registry: VeraDataRegistry, state_queue: StateQueue, layout_file: str, frozen: bool):
     server = get_server()
     if server is None:
         return
     dev.reload(ui)
-    ui.initialize(server, registry, state_queue)
+    ui.initialize(server, registry, state_queue, layout_file, frozen)
 
 
 def main(server: Server | None | str = None, **kwargs):
@@ -66,8 +83,11 @@ def main(server: Server | None | str = None, **kwargs):
         default=None,
         help="Override number of axial layers",
     )
+    server.cli.add_argument("--layout", default=None)
+    server.cli.add_argument("--frozen", action="store_true", default=False)
     args, _ = server.cli.parse_known_args()
     data_file = args.data_file
+    layout_file = args.layout
 
     raw_queue = Queue()
     state_queue = StateQueue(raw_queue)
@@ -103,18 +123,29 @@ def main(server: Server | None | str = None, **kwargs):
 
         registry.add_src(src=vera_out_file, src_id=file_path.stem)
 
-    f = partial(_reload, registry=registry, state_queue=state_queue)
+    if layout_file is not None:
+        layout_path = Path(layout_file)
+        if not layout_path.is_file():
+            raise FileNotFoundError(f"{layout_file} must be an existing path to a file")
+
+    f = partial(
+        _reload,
+        registry=registry,
+        state_queue=state_queue,
+        layout_file=layout_file,
+        frozen=args.frozen,
+    )
 
     # Make UI auto reload
     server.controller.on_server_reload.add(f)
 
     # Init application
     print("Initializing UI")
-    ui.initialize(server, registry, state_queue)
+    ui.initialize(server, registry, state_queue, layout_file, args.frozen)
 
     @server.controller.add("on_server_ready")
     def start_stream(**kwargs):
-        create_state_queue_monitor_task(server, raw_queue, delay=0.1)
+        create_task(_monitor_state_queue(server, raw_queue))
         server.controller.run_launch_version_check()
 
     # Start server

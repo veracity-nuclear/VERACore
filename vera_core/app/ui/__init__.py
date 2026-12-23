@@ -4,14 +4,13 @@ from pathlib import Path
 
 import numpy as np
 from trame.app.asynchronous import StateQueue
-from trame.app.dev import remove_change_listeners
 from trame_server.core import Server
 
+from vera_core.app.plugins import check_unique_names, discover_adapters, discover_view_modules
 from vera_core.data.analysis.color import finite_range, union_range
 from vera_core.data.dtypes import LATERAL_SURFACES, VeraDataset, VeraDtype
 from vera_core.data.model import VeraDataSource, nan_out_non_fuel
 from vera_core.data.readers.h5 import open_vera_file_data_source
-from vera_core.data.readers.rom_reciever import generate_stream_identifier
 from vera_core.data.registry import VeraDataRegistry
 
 from .color_ranges_cache import StateRangeCache
@@ -29,13 +28,14 @@ from .features import (
 from .features.appdata import validate_file_overrides
 from .helpers import (
     decode_tokens,
-    default_dataset_name,
     encode_tokens,
     format_label,
     get_next_y_from_layout,
     get_thresholds,
     get_time,
     is_view_locked,
+    profiled,
+    slot_router,
 )
 from .layout import build_layout
 from .session import Session, ViewSession, recipe_sources
@@ -60,12 +60,15 @@ from .views import (
 DEFAULT_NB_ROWS = 8
 # Color bars span every state (True) or only the displayed state (False).
 COLOR_ALL_STATES_DEFAULT = False
-NUM_VIEW_SLOTS = 10
+NUM_VIEW_SLOTS = 40
+
+DEFAULT_PAGE_NAME = "Page 1"
+MAX_PAGE_NAME = 40
 
 NO_DATASET_LABEL = "No dataset"
 NO_SELECTION_LABEL = "Select datasets"
 
-VIEW_MODULES = [
+BASE_VIEW_MODULES = [
     empty,
     core_view,
     assembly_view,
@@ -108,6 +111,8 @@ SESSION_VIEW_FIELDS = (
     "crop_x",
     "crop_y",
     "crop_z",
+    "selected_time_axis",
+    "time_axes",
 )
 
 
@@ -151,9 +156,17 @@ def _copy_value(value):
     return list(value) if isinstance(value, (list, tuple)) else value
 
 
-def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQueue):
+def initialize(
+    server: Server,
+    registry: VeraDataRegistry,
+    state_queue: StateQueue,
+    layout_file: str | None = None,
+    frozen: bool = False,
+):
     state, ctrl = server.state, server.controller
     state.trame__title = "VERACore"
+    view_modules = [*BASE_VIEW_MODULES, *discover_view_modules()]
+    check_unique_names(view_modules)
 
     all_view_ids = [f"{v + 1}" for v in range(NUM_VIEW_SLOTS)]
     available_view_ids = list(all_view_ids)
@@ -242,6 +255,10 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             state[f"selected_label_{view_id}"] = NO_DATASET_LABEL
         _set_multi_selection(view_id, [])
 
+    def _slots_on_grid():
+        """Ids of the slots that have a card"""
+        return [item["i"] for item in state.grid_layout]
+
     range_cache = StateRangeCache()
 
     def _state_group_ranges(src: VeraDataSource, state_idx, array_name, group, thresholds):
@@ -313,6 +330,13 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         state.setdefault("recipes", [])
         state.setdefault("color_preset", "jet")
         state.setdefault("color_all_states", COLOR_ALL_STATES_DEFAULT)
+        state.setdefault("frozen", frozen)
+        state.setdefault("pages", [DEFAULT_PAGE_NAME])
+        state.setdefault("current_page", 0)
+        state.setdefault("page_edit_index", -1)  # tab being renamed, -1 for none
+        state.setdefault("page_cards", [])  # set by _show_page
+        state.setdefault("shown_page", 0)  # page of page_cards, set with it
+        state.setdefault("grid_settling", True)  # card transitions off while a grid builds
 
     def _init_view_state(view_id):
         """Namespaced state for one card.
@@ -346,18 +370,11 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         }
         for g in range(MAX_VIS_GROUPS):
             state[f"color_range_{view_id}_{g}"] = (0.0, 1.0)
-        for module in VIEW_MODULES:
+        for module in view_modules:
             module.initialize(server, registry, view_id)
 
     def _register_view_watchers(view_id):
-        @state.change(
-            f"selected_src_id_{view_id}",
-            f"selected_array_{view_id}",
-            f"selected_group_{view_id}",
-            f"multi_selected_{view_id}",
-            f"locked_{view_id}",
-        )
-        def _on_selection_change(**kwargs):
+        def _on_selection_change():
             _recompute_card_range(view_id)
             src_id = state[f"selected_src_id_{view_id}"]
             array_name = state[f"selected_array_{view_id}"]
@@ -367,17 +384,17 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
                     array_name, state_idx=get_time(state, view_id)
                 )
 
-        @state.change("thresholds")
-        def _on_thres_range_changed(**kwargs):
+        def _on_thres_range_changed():
             if is_view_locked(state, view_id):
                 return
             _recompute_card_range(view_id)
 
-        @state.change(f"grid_view_{view_id}")
         @requires_src
-        def _on_view_change(**kwargs):
+        def _on_view_change():
             """Re-point the card at datasets the newly selected view accepts."""
             option = state[f"grid_view_{view_id}"]
+            if option.get("picker") is False:
+                return
             multi = option.get("multi_picker", False)
             pairs = decode_tokens(state[f"multi_selected_{view_id}"]) if multi else []
             if not pairs:
@@ -401,6 +418,25 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             select_dataset(view_id, *resolved[0])
             if multi:
                 _set_multi_selection(view_id, resolved)
+            _recompute_card_range(view_id)
+
+        slot_router(server, "ui_selection", [], on_active_state_change=False).add(
+            view_id,
+            _on_selection_change,
+            [
+                f"selected_src_id_{view_id}",
+                f"selected_array_{view_id}",
+                f"selected_group_{view_id}",
+                f"multi_selected_{view_id}",
+                f"locked_{view_id}",
+            ],
+        )
+        slot_router(server, "ui_thresholds", ["thresholds"], on_active_state_change=False).add(
+            view_id, _on_thres_range_changed
+        )
+        slot_router(server, "ui_view_change", [], on_active_state_change=False).add(
+            view_id, _on_view_change, [f"grid_view_{view_id}"]
+        )
 
     _init_global_state()
 
@@ -412,7 +448,9 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
     FileMenu.register_file_menu_state_ctrl(state, ctrl, registry, view_ids=all_view_ids)
     FileMenu.register_session_state_ctrl(state, ctrl, registry)
     SaveSession.register_session_menu_state_ctrl(state, ctrl, registry, all_view_ids)
-    StreamMenu.register_stream_menu_state_ctrl(state, ctrl, registry, state_queue)
+    StreamMenu.register_stream_menu_state_ctrl(
+        state, ctrl, registry, state_queue, discover_adapters()
+    )
     LocateMenu.register_locate_state_ctrl(state, ctrl, registry)
     VersionChecker.register_version_check_ctrl(state, ctrl)
 
@@ -427,16 +465,17 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         """Fan the selected state index out to every view."""
         selected_time = int(selected_time)
         registry.change_all_active_state(selected_time)
-        ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time, **kwargs)
-        if state.color_all_states:
-            return  # the range already spans every state
-        for view_id in all_view_ids:
-            if not is_view_locked(state, view_id):
-                _recompute_card_range(view_id)
+        if not state.color_all_states:  # otherwise the range already spans every state
+            for view_id in _slots_on_grid():
+                if not is_view_locked(state, view_id):
+                    with profiled(f"color range view {view_id}"):
+                        _recompute_card_range(view_id)
+        with profiled(f"all views, state {selected_time}"):
+            ctrl.on_vera_out_active_state_index_changed(selected_time=selected_time)
 
     @state.change("color_all_states")
     def color_all_states_changed(**kwargs):
-        for view_id in all_view_ids:
+        for view_id in _slots_on_grid():
             _recompute_card_range(view_id)
 
     @state.change("src_tree_meta")
@@ -445,7 +484,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         state.max_layer = max(len(registry.global_axial_mesh) - 1, 0)
         if state.color_all_states:
             # States may have been added or dropped; only new ones are read.
-            for view_id in all_view_ids:
+            for view_id in _slots_on_grid():
                 _recompute_card_range(view_id)
 
     def _reset_view_pool(used_ids=()):
@@ -453,22 +492,93 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
         used = set(used_ids)
         available_view_ids = [vid for vid in all_view_ids if vid not in used]
 
+    def _page_items(page):
+        return [item for item in state.grid_layout if item.get("page", 0) == page]
+
+    @state.change("grid_layout", "current_page")
+    def _show_page(**kwargs):
+        """Give the grid the shown page's cards."""
+        state.page_cards = _page_items(state.current_page)
+        state.shown_page = state.current_page
+
+    @ctrl.set("grid_layout_updated")
+    def grid_layout_updated(new_layout):
+        """Copy grid positions into grid_layout by card id."""
+        cards = {card["i"]: card for card in state.grid_layout}
+        for item in new_layout or []:
+            card = cards.get(item.get("i"))
+            if card is None or card.get("page", 0) != state.current_page:
+                continue
+            for key in ("x", "y", "w", "h"):
+                if key in item:
+                    card[key] = item[key]
+
     @ctrl.set("grid_add_view")
     def add_view():
-        """Append an empty card to the grid."""
+        """Append an empty card to the current page."""
         if not available_view_ids:
             return  # every slot is in use
         view_id = available_view_ids.pop(0)
+        page = state.current_page
         state.grid_layout.append(
             dict(
                 x=0,
-                y=get_next_y_from_layout(state.grid_layout),
+                y=get_next_y_from_layout(_page_items(page)),
                 w=12,
                 h=DEFAULT_NB_ROWS,
                 i=view_id,
+                page=page,
             )
         )
         state.dirty("grid_layout")
+
+    @ctrl.set("add_page")
+    def add_page():
+        """Append an empty page and show it."""
+        names = set(state.pages)
+        n = len(state.pages) + 1
+        while f"Page {n}" in names:
+            n += 1
+        state.pages = [*state.pages, f"Page {n}"]
+        state.current_page = len(state.pages) - 1
+
+    @ctrl.set("rename_page")
+    def rename_page(index, name):
+        """Rename a page; a blank name keeps the old one."""
+        state.page_edit_index = -1
+        name = str(name or "").strip()[:MAX_PAGE_NAME]
+        if name and 0 <= index < len(state.pages):
+            pages = list(state.pages)
+            pages[index] = name
+            state.pages = pages
+
+    @ctrl.set("delete_page")
+    def delete_page(index):
+        """Remove a page. Its cards move below the cards of the page before it
+        (or after it, for the first page)"""
+        pages = list(state.pages)
+        if len(pages) <= 1 or not 0 <= index < len(pages):
+            return
+        target = index - 1 if index > 0 else 1
+        below = get_next_y_from_layout(_page_items(target))
+        for item in state.grid_layout:
+            page = item.get("page", 0)
+            if page == index:
+                item["page"], item["y"] = target, item.get("y", 0) + below
+        for item in state.grid_layout:
+            if item["page"] > index:
+                item["page"] -= 1
+        pages.pop(index)
+        shown = state.current_page
+        if shown == index:
+            shown = target if target < index else target - 1
+        elif shown > index:
+            shown -= 1
+        with state:
+            state.pages = pages
+            state.current_page = shown
+            state.dirty("grid_layout")
+            state.grid_rebuild_key += 1
 
     @ctrl.set("grid_remove_view")
     def remove_view(view_id):
@@ -511,7 +621,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             return
         select_dataset(view_id, src_id, array_name)
         _set_multi_selection(view_id, [(src_id, array_name, None)])
-        state.grid_layout.append(dict(x=x, y=y, w=w, h=h, i=view_id))
+        state.grid_layout.append(dict(x=x, y=y, w=w, h=h, i=view_id, page=state.current_page))
         state[f"grid_view_{view_id}"] = option
         _recompute_card_range(view_id)
 
@@ -521,13 +631,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             return
         nonlocal activation_done
         registry.remove_src(src_id)
-        stream_id = src_id if state.ports_opened.pop(src_id, None) is not None else None
-        if stream_id is not None:
-            stream_full_id = generate_stream_identifier(stream_id)
-            state_count_key = f"{stream_full_id}_state_count"
-            state[stream_full_id] = None
-            state[state_count_key] = None
-            remove_change_listeners(server, stream_full_id, state_count_key)
+        StreamMenu.forget_stream(server, state, src_id)
         state.recipes = [r for r in state.recipes if src_id not in recipe_sources(r)]
 
         fallback_id = registry.default_src_id
@@ -545,8 +649,6 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             else:
                 select_dataset(view_id, fallback_id, array_name)
         with state:
-            if stream_id is not None:
-                state.dirty("ports_opened")
             if not registry.has_src():
                 state.has_data = False
                 state.grid_layout = []
@@ -617,6 +719,8 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
                     state.file_error = f"Session file not found: {path}"
                     return
 
+            for src_id in set(StreamMenu.streams) | set(state.ports_opened):
+                StreamMenu.forget_stream(server, state, src_id)
             registry.clear()
             file_overrides = session.file_overrides
             for src_id, path in session.file_paths.items():
@@ -624,9 +728,25 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
                     open_vera_file_data_source(path, core_overrides=file_overrides.get(path, {})),
                     src_id=src_id,
                 )
-            for src_id, port in session.stream_ports.items():
-                print("connecting to stream", port)
-                ctrl.connect_stream(port, src_id)
+            state.stream_error = ""
+            for src_id, stream_info in session.stream_ports.items():
+                port = stream_info.get("stream_port")
+                request_port = stream_info.get("request_port")
+                config_path = stream_info.get("config_file")
+                if config_path and not Path(config_path).is_file():
+                    print("cannot find config", config_path)
+                    continue
+                ctrl.connect_stream(
+                    port,
+                    src_id,
+                    request_port,
+                    config_path,
+                    stream_info.get("host"),
+                    stream_info.get("request_host"),
+                    stream_info.get("adapter"),
+                )
+            if state.stream_error:
+                state.show_stream_dialog = True
             if session.default_src_id in registry:
                 registry.default_src_id = session.default_src_id
 
@@ -637,17 +757,37 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             DatasetPicker.refresh_src_tree(state, registry)
             state.grid_layout = [dict(v.layout) for v in session.views if v.layout]
 
+            missing = []
             for view in session.views:
                 vid = view.view_id
                 for field in SESSION_VIEW_FIELDS:
                     state[f"{field}_{vid}"] = _copy_value(getattr(view, field))
                 state[f"camera_{vid}"] = view.camera
                 state.dirty(f"camera_{vid}")
-                state[f"grid_view_{vid}"] = view.option
+                installed = {o["name"]: o for o in (m.option_for(vid) for m in view_modules)}
+                option = installed.get(view.option.get("name"))
+                if option is None:
+                    missing.append(view.option.get("label") or view.option.get("name", "?"))
+                    option = empty.option_for(vid)
+                state[f"grid_view_{vid}"] = option
+            if missing:
+                note = "Views not installed: " + ", ".join(missing)
+                state.file_error = f"{state.file_error}; {note}" if errors else note
 
             state.max_time = registry.max_state
+            state.frozen = False
+            state.pages = [DEFAULT_PAGE_NAME]
+            state.current_page = 0
+            state.page_edit_index = -1
             for key, value in session.globals.items():
                 state[key] = value
+            state.frozen = bool(state.frozen) or frozen
+            pages = [str(name) for name in (state.pages or [])] or [DEFAULT_PAGE_NAME]
+            last = len(pages) - 1
+            for item in state.grid_layout:
+                item["page"] = min(max(int(item.get("page", 0)), 0), last)
+            state.pages = pages
+            state.current_page = min(max(int(state.current_page), 0), last)
             registry.change_all_active_state(session.globals.get("selected_time", 0))
 
             # Slots used by the session must not be handed out again, and the
@@ -676,7 +816,6 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
 
         src = registry.default_src
         default_id = registry.default_src_id
-        default_name = default_dataset_name(src.default_datasets())
         ny, nx, nz = src.core.core_shape[:3]
 
         with state:
@@ -690,10 +829,7 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
             state.max_time = registry.max_state
             state.selected_time = 0
 
-            for view_id in all_view_ids:
-                select_dataset(view_id, default_id, default_name)
-                _set_multi_selection(view_id, [(default_id, default_name, None)])
-                _recompute_card_range(view_id)
+            # Cards added later get a dataset from _on_view_change when a view is picked.
             for module, x, y, w, h in DEFAULT_ARRANGEMENT:
                 _place(module, default_id, x, y, w, h)
 
@@ -712,3 +848,5 @@ def initialize(server: Server, registry: VeraDataRegistry, state_queue: StateQue
     if registry.has_src():
         # A source came from the command line, so run the setup now.
         activate_src()
+    elif layout_file is not None:
+        ctrl.load_session(layout_file)
